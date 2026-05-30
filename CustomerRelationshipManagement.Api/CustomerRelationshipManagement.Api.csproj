@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>bec95d30-9f43-4a4b-9687-b073a6ba9163</UserSecretsId>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.22.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Filters\" />
+    <Folder Include="Mappings\" />
+    <Folder Include="Services\" />
+    <Folder Include="Swagger\" />
+    <Folder Include="Validators\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CustomerRelationshipManagement.CodeGenerator\CustomerRelationshipManagement.CodeGenerator.csproj" />
+    <ProjectReference Include="..\CustomerRelationshipManagement.Core\CustomerRelationshipManagement.Core.csproj" />
+    <ProjectReference Include="..\CustomerRelationshipManagement.MetaORM\CustomerRelationshipManagement.MetaORM.csproj" />
+  </ItemGroup>
+
+</Project>
