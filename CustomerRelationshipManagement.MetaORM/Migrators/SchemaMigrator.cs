@@ -30,6 +30,12 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
         {
             var sql = _queryBuilder.BuildCreateTable(entity);
 
+            // Убеждаемся, что подключение открыто
+            if (_connection.State != ConnectionState.Open)
+            {
+                _connection.Open();
+            }
+
             using var transaction = _connection.BeginTransaction();
             try
             {
@@ -51,6 +57,11 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
             {
                 transaction.Rollback();
                 throw;
+            }
+            finally
+            {
+                // Не закрываем подключение здесь, оно должно жить дальше
+                // _connection.Close();
             }
         }
 

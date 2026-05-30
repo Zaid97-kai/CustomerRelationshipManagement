@@ -1,63 +1,76 @@
 ﻿using CustomerRelationshipManagement.Core.Entities;
-using CustomerRelationshipManagement.Core.Enums;
 using System.Text;
 
 namespace CustomerRelationshipManagement.CodeGenerator.Templates
 {
-    /// <summary>
-    /// Шаблон генерации C# класса
-    /// </summary>
     public class ClassTemplate
     {
-        private const string NAMESPACE = "CustomerRelationshipManagement.DynamicEntities";
+        private const string NAMESPACE = "CustomerRelationshipManagement.Configuration.Generated";
 
         public static string Generate(MetaEntity entity)
         {
             var sb = new StringBuilder();
+            var className = SanitizeClassName(entity.Name);
 
             // Usings
             sb.AppendLine("using System;");
             sb.AppendLine("using System.Collections.Generic;");
             sb.AppendLine("using System.ComponentModel.DataAnnotations;");
+            sb.AppendLine("using System.ComponentModel.DataAnnotations.Schema;");
+            sb.AppendLine("using System.Text.Json.Serialization;");
+            sb.AppendLine("using CustomerRelationshipManagement.Core.Enums;");
             sb.AppendLine("using CustomerRelationshipManagement.CodeGenerator.Attributes;");
             sb.AppendLine();
 
-            // Namespace
-            sb.AppendLine($"namespace {NAMESPACE}");
-            sb.AppendLine("{");
-
-            // Class summary
-            sb.AppendLine($"    /// <summary>");
-            sb.AppendLine($"    /// Динамическая сущность: {entity.DisplayName ?? entity.Name}");
+            // Class declaration (без namespace, он уже добавлен в заголовке)
+            sb.AppendLine($"/// <summary>");
+            sb.AppendLine($"/// Динамическая сущность: {entity.DisplayName ?? entity.Name}");
             if (!string.IsNullOrEmpty(entity.Description))
-                sb.AppendLine($"    /// {entity.Description}");
-            sb.AppendLine($"    /// </summary>");
+                sb.AppendLine($"/// {entity.Description}");
+            sb.AppendLine($"/// </summary>");
 
-            // Attributes
-            sb.AppendLine($"    [DynamicEntity(\"{entity.Name}\", TableName = \"{entity.TableName}\")]");
+            sb.AppendLine($"public class {className}");
+            sb.AppendLine($"{{");
 
-            // Class declaration
-            sb.AppendLine($"    public class {entity.Name}");
-            sb.AppendLine($"    {{");
+            // Id property (always present)
+            sb.AppendLine($"        /// <summary>");
+            sb.AppendLine($"        /// Уникальный идентификатор");
+            sb.AppendLine($"        /// </summary>");
+            sb.AppendLine($"        [Key]");
+            sb.AppendLine($"        public Guid Id {{ get; set; }} = Guid.NewGuid();");
+            sb.AppendLine();
 
             // Properties
-            foreach (var field in entity.Fields)
+            foreach (var field in entity.Fields.Where(f => f.Name != "Id"))
             {
-                sb.AppendLine(PropertyTemplate.Generate(field));
+                sb.Append(PropertyTemplate.Generate(field));
             }
 
-            // Constructors
-            sb.AppendLine(GenerateConstructor(entity));
+            // Constructor
+            sb.Append(GenerateConstructor(entity));
 
-            // Methods (ToString, Equals, GetHashCode)
-            sb.AppendLine(GenerateToString(entity));
-            sb.AppendLine(GenerateEquals(entity));
-            sb.AppendLine(GenerateGetHashCode(entity));
+            // Methods - используем обычные строки вместо raw string literals
+            sb.Append(GenerateToString(entity));
+            sb.Append(GenerateEquals(entity));
+            sb.Append(GenerateGetHashCode(entity));
 
-            sb.AppendLine($"    }}");
             sb.AppendLine($"}}");
 
             return sb.ToString();
+        }
+
+        private static string SanitizeClassName(string name)
+        {
+            // Удаляем недопустимые символы из имени класса
+            var sanitized = new string(name.Where(c => char.IsLetterOrDigit(c)).ToArray());
+            if (string.IsNullOrEmpty(sanitized))
+                sanitized = "DynamicEntity";
+
+            // Первая буква заглавная
+            if (char.IsLower(sanitized[0]))
+                sanitized = char.ToUpper(sanitized[0]) + sanitized.Substring(1);
+
+            return sanitized;
         }
 
         private static string GenerateConstructor(MetaEntity entity)
@@ -66,22 +79,8 @@ namespace CustomerRelationshipManagement.CodeGenerator.Templates
             sb.AppendLine($"        /// <summary>");
             sb.AppendLine($"        /// Конструктор по умолчанию");
             sb.AppendLine($"        /// </summary>");
-            sb.AppendLine($"        public {entity.Name}()");
+            sb.AppendLine($"        public {SanitizeClassName(entity.Name)}()");
             sb.AppendLine($"        {{");
-
-            // Инициализация свойств по умолчанию
-            foreach (var field in entity.Fields)
-            {
-                if (!string.IsNullOrEmpty(field.DefaultValue))
-                {
-                    sb.AppendLine($"            {field.Name} = {field.DefaultValue};");
-                }
-                else if (field.Type == FieldType.String)
-                {
-                    sb.AppendLine($"            {field.Name} = string.Empty;");
-                }
-            }
-
             sb.AppendLine($"        }}");
             sb.AppendLine();
 
@@ -90,17 +89,12 @@ namespace CustomerRelationshipManagement.CodeGenerator.Templates
 
         private static string GenerateToString(MetaEntity entity)
         {
-            var firstStringField = entity.Fields.FirstOrDefault(f => f.Type == FieldType.String);
-            var property = firstStringField?.Name ?? "Id";
-
-            // Используем обычную интерполяцию вместо необработанной строки
             var sb = new StringBuilder();
             sb.AppendLine("        public override string ToString()");
             sb.AppendLine("        {");
-            sb.AppendLine($"            return $\"{entity.Name}: {{{property}}}\";");
+            sb.AppendLine($"            return $\"{entity.Name} [Id={{{{Id}}}}]\";");
             sb.AppendLine("        }");
             sb.AppendLine();
-
             return sb.ToString();
         }
 
@@ -112,11 +106,10 @@ namespace CustomerRelationshipManagement.CodeGenerator.Templates
             sb.AppendLine("            if (obj == null || GetType() != obj.GetType())");
             sb.AppendLine("                return false;");
             sb.AppendLine();
-            sb.AppendLine($"            var other = ({entity.Name})obj;");
+            sb.AppendLine($"            var other = ({SanitizeClassName(entity.Name)})obj;");
             sb.AppendLine("            return Id == other.Id;");
             sb.AppendLine("        }");
             sb.AppendLine();
-
             return sb.ToString();
         }
 
@@ -128,7 +121,6 @@ namespace CustomerRelationshipManagement.CodeGenerator.Templates
             sb.AppendLine("            return Id.GetHashCode();");
             sb.AppendLine("        }");
             sb.AppendLine();
-
             return sb.ToString();
         }
     }

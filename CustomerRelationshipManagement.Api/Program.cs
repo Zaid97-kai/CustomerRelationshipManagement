@@ -35,8 +35,14 @@ builder.Services.AddSwaggerGen(c =>
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? builder.Configuration["Database:MetadataConnectionString"];
 
+// Program.cs
+// Не используйте фабрику, которая закрывает подключение
 builder.Services.AddScoped<IDbConnection>(sp =>
-    new SqlConnection(connectionString));
+{
+    var connection = new SqlConnection(connectionString);
+    connection.Open(); // Сразу открываем подключение
+    return connection;
+});
 
 // Add CRM components
 builder.Services.AddMetaORM(builder.Configuration);
