@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios';
 
 const client = axios.create({
-  baseURL: 'http://localhost:5091/api/',
+  baseURL: '/api/',
   headers: { 'Content-Type': 'application/json' },
   timeout: 15_000,
 });

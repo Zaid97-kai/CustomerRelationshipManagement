@@ -7,6 +7,7 @@ import CreateEntityPage from '../pages/CreateEntityPage';
 import RecordListPage from '../pages/RecordListPage';
 import DynamicRecordPage from '../pages/DynamicRecordPage';
 import PageDesignerPage from '../pages/PageDesignerPage';
+import WorkspaceDesignerPage from '../pages/WorkspaceDesignerPage';
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const { isAuthenticated } = useAuth();
@@ -27,6 +28,7 @@ export default function AppRouter() {
         {/* Developer tool */}
         <Route path="/dev" element={<Auth><DevToolPage /></Auth>} />
         <Route path="/dev/entities/new" element={<Auth><CreateEntityPage /></Auth>} />
+        <Route path="/dev/workspace" element={<Auth><WorkspaceDesignerPage /></Auth>} />
 
         {/* Records */}
         <Route path="/entities/:name/records" element={<Auth><RecordListPage /></Auth>} />

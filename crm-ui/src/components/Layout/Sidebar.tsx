@@ -1,121 +1,55 @@
-import { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, Package, ShoppingCart, BarChart2,
-  Settings, ChevronDown, ChevronRight, Layers, FileText,
-  Bell, Tag, Building2, Workflow,
+  LayoutDashboard, Settings, ChevronDown, ChevronRight, Layers,
+  Users, Building2, ShoppingCart, Package, Tag, BarChart2,
+  FileText, Briefcase, Star, Globe, Phone, Mail, Calendar,
+  Truck, Wallet, ClipboardList, Database, Workflow, ListChecks,
+  Code2,
 } from 'lucide-react';
+import { workspaceApi } from '../../api/workspace';
+import type { WorkspaceConfig } from '../../types/workspace';
 
-interface NavChild {
-  label: string;
-  path: string;
-}
-interface NavSection {
-  id: string;
-  label: string;
-  icon: React.ElementType;
-  path?: string;
-  children?: NavChild[];
+// ── Icon resolver ────────────────────────────────────────────────────────────
+
+const ICON_MAP: Record<string, React.ElementType> = {
+  Users, Building2, ShoppingCart, Package, Tag, BarChart2, FileText,
+  Briefcase, Star, Globe, Phone, Mail, Calendar, Truck, Wallet,
+  ClipboardList, Layers, Database, Settings, Workflow, ListChecks,
+};
+
+function DynIcon({ name, className }: { name: string; className?: string }) {
+  const Icon = ICON_MAP[name] ?? Layers;
+  return <Icon className={className} />;
 }
 
-const NAV: NavSection[] = [
-  {
-    id: 'dashboard',
-    label: 'Dashboard',
-    icon: LayoutDashboard,
-    path: '/',
-  },
-  {
-    id: 'customers',
-    label: 'Customers',
-    icon: Users,
-    children: [
-      { label: 'All Customers', path: '/customers' },
-      { label: 'Contacts',      path: '/customers/contacts' },
-      { label: 'Segments',      path: '/customers/segments' },
-    ],
-  },
-  {
-    id: 'products',
-    label: 'Products',
-    icon: Package,
-    children: [
-      { label: 'Catalog',    path: '/products' },
-      { label: 'Categories', path: '/products/categories' },
-      { label: 'Inventory',  path: '/products/inventory' },
-    ],
-  },
-  {
-    id: 'orders',
-    label: 'Orders',
-    icon: ShoppingCart,
-    children: [
-      { label: 'All Orders', path: '/orders' },
-      { label: 'Invoices',   path: '/orders/invoices' },
-    ],
-  },
-  {
-    id: 'marketing',
-    label: 'Marketing',
-    icon: Tag,
-    children: [
-      { label: 'Campaigns', path: '/marketing/campaigns' },
-      { label: 'Templates', path: '/marketing/templates' },
-    ],
-  },
-  {
-    id: 'reports',
-    label: 'Reports',
-    icon: BarChart2,
-    children: [
-      { label: 'Sales',      path: '/reports/sales' },
-      { label: 'Customers',  path: '/reports/customers' },
-      { label: 'Activities', path: '/reports/activities' },
-    ],
-  },
-  {
-    id: 'workflow',
-    label: 'Workflows',
-    icon: Workflow,
-    children: [
-      { label: 'Automations', path: '/workflows' },
-      { label: 'Tasks',       path: '/workflows/tasks' },
-    ],
-  },
-  {
-    id: 'documents',
-    label: 'Documents',
-    icon: FileText,
-    path: '/documents',
-  },
-  {
-    id: 'notifications',
-    label: 'Notifications',
-    icon: Bell,
-    path: '/notifications',
-  },
-  {
-    id: 'company',
-    label: 'Company',
-    icon: Building2,
-    children: [
-      { label: 'Profile',      path: '/company' },
-      { label: 'Departments',  path: '/company/departments' },
-      { label: 'Users',        path: '/company/users' },
-    ],
-  },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: Settings,
-    path: '/settings',
-  },
+// ── Static nav items (always visible) ───────────────────────────────────────
+
+const STATIC_BOTTOM = [
+  { id: 'settings', label: 'Settings', icon: Settings, path: '/settings' },
 ];
 
-export default function Sidebar() {
-  const [open, setOpen] = useState<Record<string, boolean>>({ customers: true });
+// ── Component ────────────────────────────────────────────────────────────────
 
-  const toggle = (id: string) => setOpen(prev => ({ ...prev, [id]: !prev[id] }));
+export default function Sidebar() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [workspace, setWorkspace] = useState<WorkspaceConfig | null>(null);
+
+  useEffect(() => {
+    workspaceApi.get()
+      .then(cfg => {
+        setWorkspace(cfg);
+        // Auto-expand first section
+        if (cfg.sections.length > 0) {
+          setOpen({ [cfg.sections[0].id]: true });
+        }
+      })
+      .catch(() => { /* sidebar degrades gracefully */ });
+  }, []);
+
+  const toggle = (id: string) =>
+    setOpen(prev => ({ ...prev, [id]: !prev[id] }));
 
   return (
     <aside className="flex flex-col w-64 min-h-screen bg-sidebar-bg border-r border-sidebar-border select-none">
@@ -132,49 +66,45 @@ export default function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
-        {NAV.map(item => {
-          const Icon = item.icon;
-          const isOpen = !!open[item.id];
 
-          if (!item.children) {
-            return (
-              <NavLink
-                key={item.id}
-                to={item.path!}
-                end
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
-                    isActive
-                      ? 'bg-sidebar-active text-white font-medium'
-                      : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white'
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {item.label}
-              </NavLink>
-            );
+        {/* Dashboard — always first */}
+        <NavLink
+          to="/"
+          end
+          className={({ isActive }) =>
+            `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+              isActive
+                ? 'bg-sidebar-active text-white font-medium'
+                : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white'
+            }`
           }
+        >
+          <LayoutDashboard className="w-4 h-4 shrink-0" />
+          Dashboard
+        </NavLink>
 
+        {/* Dynamic workspace sections */}
+        {(workspace?.sections ?? []).map(section => {
+          const isOpen = !!open[section.id];
           return (
-            <div key={item.id}>
+            <div key={section.id}>
               <button
-                onClick={() => toggle(item.id)}
+                onClick={() => toggle(section.id)}
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-text hover:bg-sidebar-hover hover:text-white transition-colors"
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="flex-1 text-left">{item.label}</span>
+                <DynIcon name={section.icon} className="w-4 h-4 shrink-0" />
+                <span className="flex-1 text-left">{section.label}</span>
                 {isOpen
                   ? <ChevronDown className="w-3.5 h-3.5 opacity-60" />
                   : <ChevronRight className="w-3.5 h-3.5 opacity-60" />
                 }
               </button>
-              {isOpen && (
+              {isOpen && section.items.length > 0 && (
                 <div className="ml-7 mt-0.5 space-y-0.5 border-l border-sidebar-border pl-3">
-                  {item.children.map(child => (
+                  {section.items.map(item => (
                     <NavLink
-                      key={child.path}
-                      to={child.path}
+                      key={item.id}
+                      to={`/?entity=${item.entityName}`}
                       className={({ isActive }) =>
                         `block rounded-md px-2 py-1.5 text-xs transition-colors ${
                           isActive
@@ -183,7 +113,7 @@ export default function Sidebar() {
                         }`
                       }
                     >
-                      {child.label}
+                      {item.label}
                     </NavLink>
                   ))}
                 </div>
@@ -191,11 +121,45 @@ export default function Sidebar() {
             </div>
           );
         })}
+
+        {/* Divider before static bottom items */}
+        <div className="my-2 border-t border-sidebar-border" />
+
+        {STATIC_BOTTOM.map(item => (
+          <NavLink
+            key={item.id}
+            to={item.path}
+            end
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                isActive
+                  ? 'bg-sidebar-active text-white font-medium'
+                  : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white'
+              }`
+            }
+          >
+            <item.icon className="w-4 h-4 shrink-0" />
+            {item.label}
+          </NavLink>
+        ))}
       </nav>
 
-      {/* Bottom */}
-      <div className="px-3 pb-4 border-t border-sidebar-border pt-3">
-        <p className="px-3 text-xs text-sidebar-heading">Low-code CRM System</p>
+      {/* Bottom: developer tools shortcut */}
+      <div className="px-3 pb-4 border-t border-sidebar-border pt-3 space-y-1">
+        <button
+          onClick={() => navigate('/dev')}
+          className="flex items-center gap-2 w-full rounded-lg px-3 py-2 text-xs text-sidebar-heading hover:text-white hover:bg-sidebar-hover transition-colors"
+        >
+          <Code2 className="w-3.5 h-3.5" />
+          Developer Tools
+        </button>
+        <button
+          onClick={() => navigate('/dev/workspace')}
+          className="flex items-center gap-2 w-full rounded-lg px-3 py-2 text-xs text-sidebar-heading hover:text-white hover:bg-sidebar-hover transition-colors"
+        >
+          <ListChecks className="w-3.5 h-3.5" />
+          Workspace Designer
+        </button>
       </div>
     </aside>
   );
