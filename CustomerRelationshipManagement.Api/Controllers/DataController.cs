@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CustomerRelationshipManagement.Api.Models.Requests;
 using CustomerRelationshipManagement.Api.Models.Responses;
 using CustomerRelationshipManagement.Core.Enums;
@@ -102,7 +103,7 @@ namespace CustomerRelationshipManagement.Api.Controllers
         public async Task<ActionResult<InsertResponse>> Create(string entityName, [FromBody] Dictionary<string, object> data)
         {
             _logger.LogInformation("Creating record in {EntityName}", entityName);
-            var id = await _dataRepo.InsertAsync(entityName, data);
+            var id = await _dataRepo.InsertAsync(entityName, UnwrapJsonElements(data));
 
             return CreatedAtAction(nameof(GetById), new { entityName, id }, new InsertResponse
             {
@@ -116,7 +117,7 @@ namespace CustomerRelationshipManagement.Api.Controllers
         [HttpPut("{id:guid}")]
         public async Task<ActionResult<UpdateResponse>> Update(string entityName, Guid id, [FromBody] Dictionary<string, object> data)
         {
-            var rowsAffected = await _dataRepo.UpdateAsync(entityName, id, data);
+            var rowsAffected = await _dataRepo.UpdateAsync(entityName, id, UnwrapJsonElements(data));
             if (rowsAffected == 0)
                 return NotFound(new { Message = $"Record {id} not found in {entityName}" });
 
@@ -152,6 +153,33 @@ namespace CustomerRelationshipManagement.Api.Controllers
         }
 
         /// <summary>Выполнить произвольный SQL (только SELECT)</summary>
+        /// <summary>
+        /// ASP.NET Core deserialises JSON body as Dictionary&lt;string, object&gt; where every value
+        /// is a JsonElement. Dapper cannot bind JsonElement to SQL parameters, so we unwrap
+        /// each element to its native .NET type before passing the dictionary to the repository.
+        /// </summary>
+        private static Dictionary<string, object> UnwrapJsonElements(Dictionary<string, object> data)
+        {
+            var result = new Dictionary<string, object>(data.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in data)
+                result[key] = value is JsonElement el ? UnwrapElement(el) : value;
+            return result;
+        }
+
+        private static object UnwrapElement(JsonElement el) => el.ValueKind switch
+        {
+            JsonValueKind.Null      => null,
+            JsonValueKind.True      => true,
+            JsonValueKind.False     => false,
+            JsonValueKind.String    => el.GetString(),
+            JsonValueKind.Number    => el.TryGetInt64(out var l) ? (object)l
+                                     : el.TryGetDecimal(out var d) ? d
+                                     : el.GetDouble(),
+            JsonValueKind.Array     => el.GetRawText(),   // store arrays as JSON string
+            JsonValueKind.Object    => el.GetRawText(),   // store objects as JSON string
+            _                       => el.GetRawText(),
+        };
+
         [HttpPost("raw-query")]
         public async Task<ActionResult<IEnumerable<object>>> RawQuery(string entityName, [FromBody] string sql)
         {

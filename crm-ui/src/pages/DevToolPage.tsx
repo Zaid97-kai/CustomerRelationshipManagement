@@ -80,7 +80,7 @@ export default function DevToolPage() {
               </div>
               <h3 className="text-base font-semibold text-slate-700 mb-1">Could not connect to API</h3>
               <p className="text-sm text-slate-500 mb-4 max-w-sm">{error}</p>
-              <button onClick={loadEntities} className="btn-secondary text-sm">Retry</button>
+              <button onClick={() => loadEntities()} className="btn-secondary text-sm">Retry</button>
             </div>
           ) : loading && !selected ? (
             <div className="flex items-center justify-center h-full">

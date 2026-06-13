@@ -1,0 +1,68 @@
+{
+  "id": "ce5a99e5-d7c8-4306-baf9-6cddf3bac985",
+  "name": "Main Form",
+  "entityName": "car",
+  "title": "car \u2014 Main Form",
+  "version": 2,
+  "createdAt": "2026-06-13T20:19:33.4000151Z",
+  "updatedAt": "2026-06-13T20:20:47.9591411Z",
+  "sections": [
+    {
+      "id": "4728dfc2-7b03-4106-8a5f-f7035dd78d51",
+      "title": "Section 1",
+      "collapsible": false,
+      "columns": 3,
+      "items": [
+        {
+          "id": "9fa3027d-967f-4ba6-bfb6-ed18b65a432a",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "a1813887-1f56-4bf0-9761-3eb203c8d518",
+          "fieldName": "name",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "name",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        },
+        {
+          "id": "61d54bdc-542e-43b7-8a89-388eb01b77b0",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "bdd2f435-40f1-40a1-ac5a-04a396314377",
+          "fieldName": "code",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "code",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        },
+        {
+          "id": "b743a12e-8126-4eef-a42f-0dbf8630906f",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "26f84a54-3558-4860-b14d-3bb2c3dc7bc6",
+          "fieldName": "cost",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "cost",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        }
+      ]
+    },
+    {
+      "id": "ddc53696-0beb-41ac-92e6-8e025fb6ff7d",
+      "title": "Section 2",
+      "collapsible": false,
+      "columns": 2,
+      "items": []
+    }
+  ]
+}

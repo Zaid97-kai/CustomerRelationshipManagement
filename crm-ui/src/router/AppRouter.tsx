@@ -4,10 +4,18 @@ import LoginPage from '../pages/LoginPage';
 import HomePage from '../pages/HomePage';
 import DevToolPage from '../pages/DevToolPage';
 import CreateEntityPage from '../pages/CreateEntityPage';
+import RecordListPage from '../pages/RecordListPage';
+import DynamicRecordPage from '../pages/DynamicRecordPage';
+import PageDesignerPage from '../pages/PageDesignerPage';
+import WorkspaceDesignerPage from '../pages/WorkspaceDesignerPage';
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const { isAuthenticated } = useAuth();
   return isAuthenticated ? children : <Navigate to="/login" replace />;
+}
+
+function Auth({ children }: { children: JSX.Element }) {
+  return <RequireAuth>{children}</RequireAuth>;
 }
 
 export default function AppRouter() {
@@ -15,30 +23,22 @@ export default function AppRouter() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route
-          path="/"
-          element={
-            <RequireAuth>
-              <HomePage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/dev"
-          element={
-            <RequireAuth>
-              <DevToolPage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/dev/entities/new"
-          element={
-            <RequireAuth>
-              <CreateEntityPage />
-            </RequireAuth>
-          }
-        />
+        <Route path="/" element={<Auth><HomePage /></Auth>} />
+
+        {/* Developer tool */}
+        <Route path="/dev" element={<Auth><DevToolPage /></Auth>} />
+        <Route path="/dev/entities/new" element={<Auth><CreateEntityPage /></Auth>} />
+        <Route path="/dev/workspace" element={<Auth><WorkspaceDesignerPage /></Auth>} />
+
+        {/* Records */}
+        <Route path="/entities/:name/records" element={<Auth><RecordListPage /></Auth>} />
+        <Route path="/entities/:name/records/new" element={<Auth><DynamicRecordPage /></Auth>} />
+        <Route path="/entities/:name/records/:id/edit" element={<Auth><DynamicRecordPage /></Auth>} />
+
+        {/* Page Designer */}
+        <Route path="/entities/:name/designer" element={<Auth><PageDesignerPage /></Auth>} />
+        <Route path="/entities/:name/designer/:pageId" element={<Auth><PageDesignerPage /></Auth>} />
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

@@ -1,0 +1,33 @@
+{
+  "id": "ea8bbea1-1ad0-4936-ac5b-08fbbca12e0b",
+  "name": "Main Form",
+  "entityName": "contact",
+  "title": "contact \u2014 Main Form",
+  "version": 2,
+  "createdAt": "2026-06-13T20:39:50.9517237Z",
+  "updatedAt": "2026-06-13T20:39:57.9718774Z",
+  "sections": [
+    {
+      "id": "388d3889-1733-48ed-9c95-fbbb30be443d",
+      "title": "Section 1",
+      "collapsible": false,
+      "columns": 3,
+      "items": [
+        {
+          "id": "82bfec62-ca44-4643-9775-0b18ea813bbc",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "2455c523-29c5-4512-8140-b6964ccefbde",
+          "fieldName": "name",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "name",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        }
+      ]
+    }
+  ]
+}

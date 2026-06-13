@@ -66,10 +66,13 @@ export default function EntitySidebar({ entities, selectedId, loading, onSelect,
           </div>
         ) : (
           filtered.map(entity => (
-            <button
+            <div
               key={entity.id}
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(entity)}
-              className={`group w-full flex items-center gap-2 px-3 py-2.5 text-left transition-colors ${
+              onKeyDown={e => e.key === 'Enter' && onSelect(entity)}
+              className={`group w-full flex items-center gap-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
                 selectedId === entity.id
                   ? 'bg-brand-50 border-r-2 border-brand-600'
                   : 'hover:bg-white'
@@ -98,7 +101,7 @@ export default function EntitySidebar({ entities, selectedId, loading, onSelect,
               >
                 <MoreVertical className="w-3.5 h-3.5 text-slate-400" />
               </button>
-            </button>
+            </div>
           ))
         )}
       </div>

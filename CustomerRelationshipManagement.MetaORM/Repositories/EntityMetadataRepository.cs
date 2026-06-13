@@ -205,7 +205,7 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
             var sql = $"SELECT * FROM [dbo].[{METADATA_TABLE}]";
             if (!includeSystem)
             {
-                sql += " WHERE Name NOT LIKE '__%'";
+                sql += " WHERE Name NOT LIKE '[_][_]%'";
             }
 
             var entities = await _connection.QueryAsync<MetaEntity>(sql);

@@ -62,11 +62,13 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
-            if (!data.ContainsKey("Id"))
-                data["Id"] = Guid.NewGuid();
+            var mapped = MapToColumnNames(entity.Fields, data);
+
+            if (!mapped.ContainsKey("Id"))
+                mapped["Id"] = Guid.NewGuid();
 
             var (sql, parameters) = _queryBuilder.BuildInsert(
-                entity.TableName, data,
+                entity.TableName, mapped,
                 enableSoftDelete: entity.EnableSoftDelete,
                 enableAudit: entity.EnableAudit);
 
@@ -77,9 +79,35 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
-            var (sql, parameters) = _queryBuilder.BuildUpdate(entity.TableName, id, data);
+            var mapped = MapToColumnNames(entity.Fields, data);
+
+            var (sql, parameters) = _queryBuilder.BuildUpdate(entity.TableName, id, mapped);
 
             return await _connection.ExecuteAsync(sql, parameters);
+        }
+
+        /// <summary>
+        /// Translates a payload keyed by field names (e.g. "FirstName") to a payload keyed by
+        /// the actual database column names (e.g. "first_name"). Keys that already match a column
+        /// name, or that have no matching field, are passed through unchanged.
+        /// </summary>
+        private static Dictionary<string, object> MapToColumnNames(
+            IEnumerable<Core.Entities.MetaField> fields,
+            Dictionary<string, object> data)
+        {
+            // Build a lookup: fieldName (case-insensitive) → columnName
+            var nameToColumn = fields.ToDictionary(
+                f => f.Name,
+                f => f.ColumnName,
+                StringComparer.OrdinalIgnoreCase);
+
+            var result = new Dictionary<string, object>(data.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in data)
+            {
+                var columnName = nameToColumn.TryGetValue(key, out var col) ? col : key;
+                result[columnName] = value;
+            }
+            return result;
         }
 
         public async Task<int> DeleteAsync(string entityName, Guid id, bool softDelete = true)
