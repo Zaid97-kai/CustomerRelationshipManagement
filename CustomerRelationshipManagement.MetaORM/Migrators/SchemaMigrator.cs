@@ -177,6 +177,21 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
                     result.Steps.Add(step);
                 }
 
+                // Удаляем колонки
+                foreach (var column in diff.RemovedColumns)
+                {
+                    var step = new MigrationStep
+                    {
+                        Description = $"Удаление колонки {column.ColumnName}",
+                        IsDestructive = true,
+                        Sql = _alterBuilder.BuildDropColumnIfExists(newEntity.TableName, column.ColumnName)
+                    };
+
+                    await _connection.ExecuteAsync(step.Sql, transaction: transaction);
+                    step.Status = MigrationStepStatus.Executed;
+                    result.Steps.Add(step);
+                }
+
                 // Обновляем индексы
                 foreach (var indexName in diff.RemovedIndexes)
                 {

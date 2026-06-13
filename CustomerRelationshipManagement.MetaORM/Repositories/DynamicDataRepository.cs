@@ -30,13 +30,14 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
 
             var (sql, parameters) = _queryBuilder.BuildSelect(
                 entity.TableName,
-                filters: new Dictionary<string, object> { { "Id", id } }
+                filters: new Dictionary<string, object> { { "Id", id } },
+                enableSoftDelete: entity.EnableSoftDelete
             );
 
             return await _connection.QueryFirstOrDefaultAsync<dynamic>(sql, parameters);
         }
 
-        public async Task<IEnumerable<dynamic>> GetAllAsync(string entityName,
+        public async Task<IEnumerable<object>> GetAllAsync(string entityName,
             Dictionary<string, object> filters = null,
             string orderBy = null,
             int? limit = null,
@@ -49,17 +50,25 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
                 filters: filters,
                 orderBy: orderBy,
                 limit: limit,
-                offset: offset
+                offset: offset,
+                enableSoftDelete: entity.EnableSoftDelete
             );
 
-            return await _connection.QueryAsync(sql, parameters);
+            var results = await _connection.QueryAsync(sql, parameters);
+            return results.Cast<object>();
         }
 
         public async Task<Guid> InsertAsync(string entityName, Dictionary<string, object> data)
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
-            var (sql, parameters) = _queryBuilder.BuildInsert(entity.TableName, data);
+            if (!data.ContainsKey("Id"))
+                data["Id"] = Guid.NewGuid();
+
+            var (sql, parameters) = _queryBuilder.BuildInsert(
+                entity.TableName, data,
+                enableSoftDelete: entity.EnableSoftDelete,
+                enableAudit: entity.EnableAudit);
 
             return await _connection.ExecuteScalarAsync<Guid>(sql, parameters);
         }
@@ -104,6 +113,7 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
+            var schema = _queryBuilder.GetSchema();
             var conditions = new List<string>();
             var parameters = new Dictionary<string, object>();
 
@@ -117,14 +127,13 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
                 }
             }
 
-            // Мягкое удаление
             if (entity.EnableSoftDelete)
             {
                 conditions.Add("[IsDeleted] = 0");
             }
 
             var whereClause = conditions.Any() ? "WHERE " + string.Join(" AND ", conditions) : "";
-            var sql = $"SELECT COUNT(1) FROM [{entity.TableName}] {whereClause}";
+            var sql = $"SELECT COUNT(1) FROM [{schema}].[{entity.TableName}] {whereClause}";
 
             return await _connection.ExecuteScalarAsync<int>(sql, parameters);
         }

@@ -1,13 +1,14 @@
-﻿using CustomerRelationshipManagement.Api.Models.Responses;
+using CustomerRelationshipManagement.Api.Models.Requests;
+using CustomerRelationshipManagement.Api.Models.Responses;
 using CustomerRelationshipManagement.Core.Enums;
 using CustomerRelationshipManagement.Core.Interfaces;
+using CustomerRelationshipManagement.MetaORM.Builders;
+using Dapper;
 using Microsoft.AspNetCore.Mvc;
+using System.Data;
 
 namespace CustomerRelationshipManagement.Api.Controllers
 {
-    /// <summary>
-    /// CRUD операции с данными
-    /// </summary>
     [ApiController]
     [Route("api/data/{entityName}")]
     [Produces("application/json")]
@@ -15,137 +16,154 @@ namespace CustomerRelationshipManagement.Api.Controllers
     {
         private readonly IDynamicRepository _dataRepo;
         private readonly IEntityMetadataRepository _metaRepo;
+        private readonly IDbConnection _connection;
         private readonly ILogger<DataController> _logger;
 
         public DataController(
             IDynamicRepository dataRepo,
             IEntityMetadataRepository metaRepo,
+            IDbConnection connection,
             ILogger<DataController> logger)
         {
             _dataRepo = dataRepo;
             _metaRepo = metaRepo;
+            _connection = connection;
             _logger = logger;
         }
 
-        /// <summary>
-        /// Получить список записей с пагинацией
-        /// </summary>
+        /// <summary>Получить список записей с пагинацией и поиском</summary>
         [HttpGet]
         public async Task<ActionResult<DataResponse<object>>> GetAll(
             string entityName,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 20,
-            [FromQuery] string orderBy = null,
-            [FromQuery] string search = null)
+            [FromQuery] string? orderBy = null,
+            [FromQuery] string? search = null)
         {
             var entity = await _metaRepo.GetByNameAsync(entityName);
-
             var filters = new Dictionary<string, object>();
 
-            // Поиск по тексту
             if (!string.IsNullOrEmpty(search))
             {
                 var stringFields = entity.Fields.Where(f => f.Type == FieldType.String).ToList();
-                foreach (var field in stringFields)
+                if (stringFields.Any())
                 {
-                    filters[$"{field.ColumnName} LIKE"] = $"%{search}%";
+                    var schema = "dbo";
+                    var conditions = stringFields.Select(f => $"[{f.ColumnName}] LIKE @search").ToList();
+                    var softDeleteClause = entity.EnableSoftDelete ? " AND [IsDeleted] = 0" : "";
+                    var countSql = $"SELECT COUNT(1) FROM [{schema}].[{entity.TableName}] WHERE ({string.Join(" OR ", conditions)}){softDeleteClause}";
+                    var dataSql = $"SELECT * FROM [{schema}].[{entity.TableName}] WHERE ({string.Join(" OR ", conditions)}){softDeleteClause} ORDER BY (SELECT NULL) OFFSET {(page - 1) * pageSize} ROWS FETCH NEXT {pageSize} ROWS ONLY";
+
+                    var param = new { search = $"%{search}%" };
+                    var totalCount = await _connection.ExecuteScalarAsync<int>(countSql, param);
+                    var items = (await _connection.QueryAsync(dataSql, param)).Cast<object>().ToList();
+
+                    var pagedResult = new PagedResult<object>
+                    {
+                        Page = page,
+                        PageSize = pageSize,
+                        TotalCount = totalCount,
+                        Items = items
+                    };
+                    return Ok(DataResponse<object>.FromPagedResult(pagedResult, page, pageSize));
                 }
             }
 
-            var pagedResult = await _dataRepo.GetPagedAsync(entityName, page, pageSize, filters, orderBy);
-
-            return Ok(DataResponse<object>.FromPagedResult(pagedResult, page, pageSize));
+            var result = await _dataRepo.GetPagedAsync(entityName, page, pageSize, filters.Count > 0 ? filters : null, orderBy);
+            return Ok(DataResponse<object>.FromPagedResult(result, page, pageSize));
         }
 
-        /// <summary>
-        /// Получить запись по ID
-        /// </summary>
-        [HttpGet("{id}")]
+        /// <summary>Расширенный запрос с фильтрами в теле запроса</summary>
+        [HttpPost("query")]
+        public async Task<ActionResult<DataResponse<object>>> Query(string entityName, [FromBody] QueryRequest request)
+        {
+            var pagedResult = await _dataRepo.GetPagedAsync(
+                entityName,
+                request.Page,
+                request.PageSize,
+                request.Filters?.Count > 0 ? request.Filters : null,
+                request.OrderBy);
+
+            return Ok(DataResponse<object>.FromPagedResult(pagedResult, request.Page, request.PageSize));
+        }
+
+        /// <summary>Получить запись по ID</summary>
+        [HttpGet("{id:guid}")]
         public async Task<ActionResult<object>> GetById(string entityName, Guid id)
         {
             var data = await _dataRepo.GetByIdAsync(entityName, id);
-
             if (data == null)
-                return NotFound($"Запись с ID {id} не найдена");
-
+                return NotFound(new { Message = $"Record {id} not found in {entityName}" });
             return Ok(data);
         }
 
-        /// <summary>
-        /// Создать новую запись
-        /// </summary>
+        /// <summary>Создать новую запись</summary>
         [HttpPost]
         public async Task<ActionResult<InsertResponse>> Create(string entityName, [FromBody] Dictionary<string, object> data)
         {
             _logger.LogInformation("Creating record in {EntityName}", entityName);
-
             var id = await _dataRepo.InsertAsync(entityName, data);
 
-            var response = new InsertResponse
+            return CreatedAtAction(nameof(GetById), new { entityName, id }, new InsertResponse
             {
                 Id = id,
-                Message = "Запись успешно создана",
+                Message = "Record created",
                 Data = data
-            };
-
-            return CreatedAtAction(nameof(GetById), new { entityName, id }, response);
-        }
-
-        /// <summary>
-        /// Обновить запись
-        /// </summary>
-        [HttpPut("{id}")]
-        public async Task<ActionResult<UpdateResponse>> Update(
-            string entityName,
-            Guid id,
-            [FromBody] Dictionary<string, object> data)
-        {
-            var rowsAffected = await _dataRepo.UpdateAsync(entityName, id, data);
-
-            if (rowsAffected == 0)
-                return NotFound($"Запись с ID {id} не найдена");
-
-            return Ok(new UpdateResponse
-            {
-                RowsAffected = rowsAffected,
-                Message = "Запись успешно обновлена"
             });
         }
 
-        /// <summary>
-        /// Удалить запись (мягкое удаление)
-        /// </summary>
-        [HttpDelete("{id}")]
+        /// <summary>Обновить запись</summary>
+        [HttpPut("{id:guid}")]
+        public async Task<ActionResult<UpdateResponse>> Update(string entityName, Guid id, [FromBody] Dictionary<string, object> data)
+        {
+            var rowsAffected = await _dataRepo.UpdateAsync(entityName, id, data);
+            if (rowsAffected == 0)
+                return NotFound(new { Message = $"Record {id} not found in {entityName}" });
+
+            return Ok(new UpdateResponse { RowsAffected = rowsAffected, Message = "Record updated" });
+        }
+
+        /// <summary>Удалить запись (мягкое по умолчанию)</summary>
+        [HttpDelete("{id:guid}")]
         public async Task<IActionResult> Delete(string entityName, Guid id, [FromQuery] bool hardDelete = false)
         {
             var rowsAffected = await _dataRepo.DeleteAsync(entityName, id, !hardDelete);
-
             if (rowsAffected == 0)
-                return NotFound($"Запись с ID {id} не найдена");
+                return NotFound(new { Message = $"Record {id} not found in {entityName}" });
 
-            var message = hardDelete ? "Запись полностью удалена" : "Запись перемещена в корзину";
-
+            var message = hardDelete ? "Record permanently deleted" : "Record soft-deleted";
             return Ok(new { Message = message, Id = id });
         }
 
-        /// <summary>
-        /// Получить количество записей
-        /// </summary>
+        /// <summary>Количество записей</summary>
         [HttpGet("count")]
-        public async Task<ActionResult<int>> GetCount(string entityName)
+        public async Task<ActionResult<object>> GetCount(string entityName)
         {
             var count = await _dataRepo.CountAsync(entityName);
             return Ok(new { Count = count });
         }
 
-        /// <summary>
-        /// Проверить существование записи
-        /// </summary>
-        [HttpGet("{id}/exists")]
-        public async Task<ActionResult<bool>> Exists(string entityName, Guid id)
+        /// <summary>Проверить существование записи</summary>
+        [HttpGet("{id:guid}/exists")]
+        public async Task<ActionResult<object>> Exists(string entityName, Guid id)
         {
             var exists = await _dataRepo.ExistsAsync(entityName, id);
             return Ok(new { Exists = exists });
+        }
+
+        /// <summary>Выполнить произвольный SQL (только SELECT)</summary>
+        [HttpPost("raw-query")]
+        public async Task<ActionResult<IEnumerable<object>>> RawQuery(string entityName, [FromBody] string sql)
+        {
+            if (string.IsNullOrWhiteSpace(sql))
+                return BadRequest(new { Message = "SQL cannot be empty" });
+
+            var trimmed = sql.TrimStart();
+            if (!trimmed.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { Message = "Only SELECT queries are allowed" });
+
+            var results = await _dataRepo.QueryAsync(sql);
+            return Ok(results);
         }
     }
 }

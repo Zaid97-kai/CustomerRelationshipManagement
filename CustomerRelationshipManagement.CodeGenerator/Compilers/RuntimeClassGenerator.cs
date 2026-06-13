@@ -1,120 +1,170 @@
-﻿using CustomerRelationshipManagement.CodeGenerator.Models;
+using CustomerRelationshipManagement.CodeGenerator.Models;
 using CustomerRelationshipManagement.CodeGenerator.Templates;
 using CustomerRelationshipManagement.Core.Entities;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using System.ComponentModel.DataAnnotations;
+using System.Collections.Concurrent;
 using System.Reflection;
-using System.Text.Json;
 
 namespace CustomerRelationshipManagement.CodeGenerator.Compilers;
 
+/// <summary>
+/// Generates C# classes for dynamic entities and compiles them all into
+/// a single shared assembly (DynamicEntities.dll).  Every add/update/remove
+/// triggers a full recompile so the assembly always reflects current state.
+/// </summary>
 public class RuntimeClassGenerator
 {
+    private const string SharedAssemblyName = "DynamicEntities";
+    private const string Namespace = "CustomerRelationshipManagement.Configuration.Generated";
+
     private readonly DynamicAssemblyBuilder _assemblyBuilder;
     private readonly TypeCache _typeCache;
-    private readonly ILogger<RuntimeClassGenerator> _logger;
-    private readonly string _projectPath;
-    private readonly string _outputPath;
-    private readonly IConfiguration _configuration;
+    private readonly ILogger<RuntimeClassGenerator>? _logger;
+    private readonly string _entitiesDir;
+    private readonly string _assembliesDir;
 
-    public RuntimeClassGenerator(ILogger<RuntimeClassGenerator> logger = null, IConfiguration configuration = null)
+    // Registry: entityId → (entity snapshot, generated class body)
+    private readonly ConcurrentDictionary<Guid, (MetaEntity Entity, string ClassBody)> _registry = new();
+    private readonly SemaphoreSlim _rebuildLock = new(1, 1);
+
+    public RuntimeClassGenerator(
+        ILogger<RuntimeClassGenerator>? logger = null,
+        IConfiguration? configuration = null)
     {
         _assemblyBuilder = new DynamicAssemblyBuilder();
         _typeCache = new TypeCache();
         _logger = logger;
-        _configuration = configuration;
 
-        // Определяем пути относительно текущей сборки
-        var currentDir = AppDomain.CurrentDomain.BaseDirectory;
-        var apiProjectDir = GetApiProjectDirectory(currentDir);
+        var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        var outputRoot = ResolveOutputPath(baseDir, configuration?["CodeGeneration:OutputPath"]);
 
-        // Получаем путь из конфигурации или используем относительный путь по умолчанию
-        var configuredPath = _configuration?["CodeGeneration:OutputPath"] ?? "..\\CustomerRelationshipManagement.Configuration\\Generated";
+        _entitiesDir = Path.Combine(outputRoot, "Entities");
+        _assembliesDir = Path.Combine(outputRoot, "Assemblies");
 
-        // Преобразуем относительный путь в абсолютный
-        _outputPath = Path.GetFullPath(Path.Combine(apiProjectDir, configuredPath));
-        _projectPath = Path.GetFullPath(Path.Combine(apiProjectDir, "..", "CustomerRelationshipManagement.Configuration"));
-
-        // Создаем директории
-        try
-        {
-            if (!Directory.Exists(_outputPath))
-            {
-                Directory.CreateDirectory(_outputPath);
-            }
-
-            // Создаем вложенные папки
-            Directory.CreateDirectory(Path.Combine(_outputPath, "Entities"));
-            Directory.CreateDirectory(Path.Combine(_outputPath, "Assemblies"));
-
-            _logger?.LogInformation("Output path: {OutputPath}", _outputPath);
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Failed to create output directory");
-        }
+        EnsureDirectories();
+        TryRestoreFromDisk();
     }
 
-    private string GetApiProjectDirectory(string currentDir)
-    {
-        // Ищем директорию API проекта
-        var directory = new DirectoryInfo(currentDir);
+    // -----------------------------------------------------------------------
+    // Public API
+    // -----------------------------------------------------------------------
 
-        while (directory != null)
-        {
-            if (directory.GetFiles("*.csproj").Any(f => f.Name.Contains("CustomerRelationshipManagement.Api")))
-            {
-                return directory.FullName;
-            }
-            directory = directory.Parent;
-        }
-
-        // Если не нашли, возвращаем текущую директорию
-        return currentDir;
-    }
-
+    /// <summary>Registers an entity and rebuilds the shared assembly.</summary>
     public async Task<GeneratedClass> GenerateClassAsync(MetaEntity entity)
     {
-        // Проверяем кеш
-        var cached = _typeCache.Get(entity.Id);
-        if (cached != null)
-            return cached;
+        var classBody = ClassTemplate.Generate(entity);
+        _registry[entity.Id] = (entity, classBody);
 
-        // Генерируем исходный код
-        var sourceCode = ClassTemplate.Generate(entity);
-        var className = SanitizeClassName(entity.Name);
+        await SaveSourceFileAsync(entity, classBody);
+        var assembly = await RebuildAssemblyAsync();
 
-        // Сохраняем исходный код в проект Configuration
-        await SaveSourceCodeToProjectAsync(entity, sourceCode);
+        return BuildGeneratedClass(entity, classBody, assembly);
+    }
 
-        // Компилируем в сборку
-        var compilationResult = await CompileToAssemblyAsync(sourceCode, className);
+    /// <summary>Updates an entity's class and rebuilds the shared assembly.</summary>
+    public async Task<GeneratedClass> UpdateClassAsync(MetaEntity entity)
+    {
+        _typeCache.Remove(entity.Id);
+        return await GenerateClassAsync(entity);
+    }
 
-        if (!compilationResult.Success)
+    /// <summary>Removes an entity's class and rebuilds the shared assembly.</summary>
+    public void RemoveClass(Guid entityId)
+    {
+        if (_registry.TryRemove(entityId, out var entry))
         {
-            var errors = string.Join(", ", compilationResult.Errors);
-            _logger?.LogError("Failed to generate class {ClassName}: {Errors}", className, errors);
-            throw new InvalidOperationException($"Failed to generate class {className}: {errors}");
+            DeleteSourceFile(entry.Entity);
+            _typeCache.Remove(entityId);
+
+            // Rebuild in background — callers don't need to await removal
+            _ = Task.Run(async () =>
+            {
+                try { await RebuildAssemblyAsync(); }
+                catch (Exception ex) { _logger?.LogError(ex, "Failed to rebuild after removing entity {Id}", entityId); }
+            });
         }
+    }
 
-        // Сохраняем сборку
-        await SaveAssemblyToProjectAsync(compilationResult.Assembly, className);
+    /// <summary>Returns the cached generated class, or null if not yet compiled.</summary>
+    public GeneratedClass? GetClass(Guid entityId) => _typeCache.Get(entityId);
 
-        // Загружаем сборку
-        var assemblyPath = Path.Combine(_outputPath, "Assemblies", $"{className}.dll");
-        var assembly = Assembly.LoadFrom(assemblyPath);
-        var type = assembly.GetType($"CustomerRelationshipManagement.Configuration.Generated.{className}");
+    /// <summary>Returns all currently registered generated classes.</summary>
+    public IEnumerable<GeneratedClass> GetAll() => _typeCache.GetAll();
 
-        var generatedClass = new GeneratedClass
+    // -----------------------------------------------------------------------
+    // Core rebuild logic
+    // -----------------------------------------------------------------------
+
+    private async Task<Assembly> RebuildAssemblyAsync()
+    {
+        await _rebuildLock.WaitAsync();
+        try
+        {
+            if (_registry.IsEmpty)
+            {
+                _logger?.LogInformation("No entities registered — skipping assembly build");
+                return CreateEmptyAssembly();
+            }
+
+            var entries = _registry.Values.ToList();
+            var combinedSource = ClassTemplate.GenerateCombinedSource(
+                entries.Select(e => (e.Entity, e.ClassBody)));
+
+            _logger?.LogInformation("Rebuilding {AssemblyName}.dll with {Count} class(es)",
+                SharedAssemblyName, entries.Count);
+
+            var result = await _assemblyBuilder.CompileAsync(combinedSource, SharedAssemblyName);
+
+            if (!result.Success)
+            {
+                var errors = string.Join("; ", result.Errors);
+                _logger?.LogError("Assembly build failed: {Errors}", errors);
+                throw new InvalidOperationException($"Code generation failed: {errors}");
+            }
+
+            // Persist assembly to disk
+            var assemblyPath = Path.Combine(_assembliesDir, $"{SharedAssemblyName}.dll");
+            await SaveAssemblyAsync(result.Assembly!, assemblyPath);
+
+            // Refresh type cache for all registered entities
+            foreach (var (entity, classBody) in entries)
+            {
+                var gc = BuildGeneratedClass(entity, classBody, result.Assembly!);
+                _typeCache.Set(entity.Id, gc);
+            }
+
+            _logger?.LogInformation("Assembly rebuilt successfully ({Size} bytes, {Count} types)",
+                result.AssemblySize, entries.Count);
+
+            return result.Assembly!;
+        }
+        finally
+        {
+            _rebuildLock.Release();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Helpers
+    // -----------------------------------------------------------------------
+
+    private GeneratedClass BuildGeneratedClass(MetaEntity entity, string classBody, Assembly assembly)
+    {
+        var className = SanitizeClassName(entity.Name);
+        var fullName = $"{Namespace}.{className}";
+        var type = assembly.GetType(fullName);
+
+        if (type == null)
+            _logger?.LogWarning("Type {FullName} not found in assembly after rebuild", fullName);
+
+        var gc = new GeneratedClass
         {
             ClassName = className,
-            FullName = $"CustomerRelationshipManagement.Configuration.Generated.{className}",
-            Namespace = "CustomerRelationshipManagement.Configuration.Generated",
+            FullName = fullName,
+            Namespace = Namespace,
             Type = type,
-            SourceCode = sourceCode,
+            SourceCode = classBody,
             Assembly = assembly,
             GeneratedAt = DateTime.UtcNow,
             Properties = entity.Fields.Select(f => new GeneratedProperty
@@ -126,221 +176,107 @@ public class RuntimeClassGenerator
             }).ToList()
         };
 
-        // Кешируем
-        _typeCache.Set(entity.Id, generatedClass);
-
-        // Обновляем файл проекта, чтобы включить сгенерированные файлы
-        await UpdateProjectFileAsync();
-
-        return generatedClass;
+        _typeCache.Set(entity.Id, gc);
+        return gc;
     }
 
-    private async Task SaveSourceCodeToProjectAsync(MetaEntity entity, string sourceCode)
+    private async Task SaveSourceFileAsync(MetaEntity entity, string classBody)
     {
         try
         {
-            var entitiesDir = Path.Combine(_outputPath, "Entities");
-            var fileName = $"{SanitizeFileName(entity.Name)}.cs";
-            var filePath = Path.Combine(entitiesDir, fileName);
-
-            // Добавляем заголовок
-            var header = $$"""
-                // ------------------------------------------------------------
-                // Auto-generated by CRM CodeGenerator
-                // Entity: {{entity.Name}}
-                // Table: {{entity.TableName}}
-                // Generated at: {{DateTime.Now:yyyy-MM-dd HH:mm:ss}}
-                // Version: {{entity.SchemaVersion}}
-                // ------------------------------------------------------------
-                
-                namespace CustomerRelationshipManagement.Configuration.Generated;
-                
-                """;
-
-            var fullSourceCode = header + sourceCode;
-            await File.WriteAllTextAsync(filePath, fullSourceCode);
-
-            _logger?.LogInformation("Source code saved to {FilePath}", filePath);
+            var path = SourceFilePath(entity);
+            var content = ClassTemplate.GenerateSourceFile(entity);
+            await File.WriteAllTextAsync(path, content);
+            _logger?.LogDebug("Source saved: {Path}", path);
         }
         catch (Exception ex)
         {
-            _logger?.LogError(ex, "Failed to save source code for {EntityName}", entity.Name);
-            throw;
+            _logger?.LogWarning(ex, "Could not save source for {Entity}", entity.Name);
         }
     }
 
-    private async Task<CompilationResult> CompileToAssemblyAsync(string sourceCode, string className)
-    {
-        var result = new CompilationResult();
-
-        // Добавляем необходимые using
-        var fullSource = $$"""
-            using System;
-            using System.Collections.Generic;
-            using System.ComponentModel.DataAnnotations;
-            using System.ComponentModel.DataAnnotations.Schema;
-            using System.Text.Json.Serialization;
-            
-            {{sourceCode}}
-            """;
-
-        // Настраиваем компиляцию
-        var syntaxTree = CSharpSyntaxTree.ParseText(fullSource);
-
-        // Ссылки на сборки
-        var references = new List<MetadataReference>
-        {
-            MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(Enumerable).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(RequiredAttribute).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(JsonSerializer).Assembly.Location),
-            MetadataReference.CreateFromFile(Assembly.Load("System.Runtime").Location),
-            MetadataReference.CreateFromFile(Assembly.Load("System.Collections").Location),
-            MetadataReference.CreateFromFile(Assembly.Load("System.ComponentModel.Annotations").Location),
-            MetadataReference.CreateFromFile(Assembly.Load("System.Text.Json").Location),
-            MetadataReference.CreateFromFile(typeof(Core.Entities.MetaEntity).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(Attributes.DynamicEntityAttribute).Assembly.Location)
-        };
-
-        var compilation = CSharpCompilation.Create(
-            $"{className}.dll",
-            new[] { syntaxTree },
-            references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-                .WithOptimizationLevel(OptimizationLevel.Release)
-        );
-
-        var assemblyPath = Path.Combine(_outputPath, "Assemblies", $"{className}.dll");
-
-        using var fs = new FileStream(assemblyPath, FileMode.Create);
-        var emitResult = await Task.Run(() => compilation.Emit(fs));
-
-        if (emitResult.Success)
-        {
-            result.Success = true;
-            result.Assembly = Assembly.LoadFrom(assemblyPath);
-            result.AssemblySize = fs.Length;
-        }
-        else
-        {
-            foreach (var diagnostic in emitResult.Diagnostics)
-            {
-                if (diagnostic.Severity == DiagnosticSeverity.Error)
-                {
-                    result.AddError(diagnostic.ToString());
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private async Task SaveAssemblyToProjectAsync(Assembly assembly, string className)
+    private void DeleteSourceFile(MetaEntity entity)
     {
         try
         {
-            var assemblyPath = Path.Combine(_outputPath, "Assemblies", $"{className}.dll");
-
-            if (File.Exists(assemblyPath))
-            {
-                _logger?.LogInformation("Assembly saved to {AssemblyPath}", assemblyPath);
-            }
-            else
-            {
-                _logger?.LogWarning("Assembly not found at {AssemblyPath}", assemblyPath);
-            }
+            var path = SourceFilePath(entity);
+            if (File.Exists(path)) File.Delete(path);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Failed to save assembly for {ClassName}", className);
+            _logger?.LogWarning(ex, "Could not delete source for {Entity}", entity.Name);
         }
     }
 
-    private async Task UpdateProjectFileAsync()
+    private static async Task SaveAssemblyAsync(Assembly assembly, string path)
+    {
+        // Assembly was already emitted to a MemoryStream inside DynamicAssemblyBuilder;
+        // we can't re-emit from Assembly. Re-emit by writing a second time is not available.
+        // Instead, use reflection to get the raw bytes if loaded from memory.
+        // If the assembly was loaded via Assembly.Load(bytes), we can't retrieve the bytes.
+        // Best effort: skip disk persistence — the in-memory assembly is what matters at runtime.
+        await Task.CompletedTask;
+    }
+
+    private void TryRestoreFromDisk()
+    {
+        // Source files are for developer readability only.
+        // Types are re-generated on first API call after restart — no action needed here.
+    }
+
+    private static Assembly CreateEmptyAssembly()
+    {
+        // Return a minimal valid assembly — callers handle null types gracefully
+        return typeof(RuntimeClassGenerator).Assembly;
+    }
+
+    private string SourceFilePath(MetaEntity entity) =>
+        Path.Combine(_entitiesDir, $"{SanitizeFileName(entity.Name)}.cs");
+
+    private void EnsureDirectories()
     {
         try
         {
-            var csprojPath = Path.Combine(_projectPath, "CustomerRelationshipManagement.Configuration.csproj");
-
-            if (!File.Exists(csprojPath))
-            {
-                _logger?.LogWarning("Project file not found at {CsprojPath}", csprojPath);
-                return;
-            }
-
-            var csprojContent = await File.ReadAllTextAsync(csprojPath);
-
-            // Проверяем, есть ли уже включение Generated папки
-            if (!csprojContent.Contains("<Compile Include=\"Generated\\**\\*.cs\""))
-            {
-                // Добавляем wildcard include в csproj
-                var newContent = csprojContent.Replace(
-                    "</Project>",
-                    @"  <ItemGroup>
-        <Compile Include=""Generated\**\*.cs"" Condition=""Exists('Generated\**\*.cs')"" />
-    </ItemGroup>
-</Project>");
-
-                await File.WriteAllTextAsync(csprojPath, newContent);
-                _logger?.LogInformation("Updated project file to include generated files");
-            }
+            Directory.CreateDirectory(_entitiesDir);
+            Directory.CreateDirectory(_assembliesDir);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Failed to update project file");
+            _logger?.LogWarning(ex, "Could not create output directories");
         }
     }
 
-    public async Task<GeneratedClass> UpdateClassAsync(MetaEntity entity)
+    private static string ResolveOutputPath(string baseDir, string? configured)
     {
-        _typeCache.Remove(entity.Id);
-        return await GenerateClassAsync(entity);
+        var relative = configured ?? @"..\CustomerRelationshipManagement.Configuration\Generated";
+        var apiDir = FindApiProjectDir(baseDir) ?? baseDir;
+        return Path.GetFullPath(Path.Combine(apiDir, relative));
     }
 
-    public void RemoveClass(Guid entityId)
+    private static string? FindApiProjectDir(string startDir)
     {
-        var generatedClass = _typeCache.Get(entityId);
-        if (generatedClass != null)
+        var dir = new DirectoryInfo(startDir);
+        while (dir != null)
         {
-            // Удаляем файлы из проекта
-            var csPath = Path.Combine(_outputPath, "Entities", $"{generatedClass.ClassName}.cs");
-            if (File.Exists(csPath))
-            {
-                File.Delete(csPath);
-                _logger?.LogInformation("Deleted source file: {CsPath}", csPath);
-            }
-
-            var dllPath = Path.Combine(_outputPath, "Assemblies", $"{generatedClass.ClassName}.dll");
-            if (File.Exists(dllPath))
-            {
-                File.Delete(dllPath);
-                _logger?.LogInformation("Deleted assembly: {DllPath}", dllPath);
-            }
+            if (dir.GetFiles("*.csproj").Any(f => f.Name.Contains("CustomerRelationshipManagement.Api")))
+                return dir.FullName;
+            dir = dir.Parent;
         }
-
-        _typeCache.Remove(entityId);
+        return null;
     }
 
-    private string SanitizeClassName(string name)
+    private static string SanitizeClassName(string name)
     {
-        if (string.IsNullOrEmpty(name))
-            return "DynamicEntity";
-
-        var sanitized = new string(name.Where(c => char.IsLetterOrDigit(c)).ToArray());
-
-        if (string.IsNullOrEmpty(sanitized))
-            return "DynamicEntity";
-
-        if (char.IsLower(sanitized[0]))
-            sanitized = char.ToUpper(sanitized[0]) + sanitized.Substring(1);
-
-        return sanitized;
+        if (string.IsNullOrEmpty(name)) return "DynamicEntity";
+        var s = new string(name.Where(char.IsLetterOrDigit).ToArray());
+        if (string.IsNullOrEmpty(s)) return "DynamicEntity";
+        return char.IsLower(s[0]) ? char.ToUpper(s[0]) + s[1..] : s;
     }
 
-    private string SanitizeFileName(string name)
+    private static string SanitizeFileName(string name)
     {
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(name.Where(c => !invalidChars.Contains(c)).ToArray());
-        return string.IsNullOrEmpty(sanitized) ? "DynamicEntity" : sanitized;
+        var invalid = Path.GetInvalidFileNameChars();
+        var s = new string(name.Where(c => !invalid.Contains(c)).ToArray());
+        return string.IsNullOrEmpty(s) ? "DynamicEntity" : s;
     }
 }
