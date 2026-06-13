@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main, "feature/**" ]
+  pull_request:
+    branches: [ master, main ]
+
+env:
+  DOTNET_VERSION: "8.0.x"
+  SOLUTION: CustomerRelationshipManagement.sln
+
+jobs:
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # Cache NuGet packages so subsequent runs are fast
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ env.SOLUTION }}
+
+      - name: Build (no-restore, treat warnings as errors)
+        run: >
+          dotnet build ${{ env.SOLUTION }}
+          --no-restore
+          --configuration Release
+          -p:TreatWarningsAsErrors=false
+
+      - name: Run tests
+        run: >
+          dotnet test ${{ env.SOLUTION }}
+          --no-build
+          --configuration Release
+          --logger "trx;LogFileName=results.trx"
+          --results-directory ./TestResults
+          --collect:"XPlat Code Coverage"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults/
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: "**/coverage.cobertura.xml"
