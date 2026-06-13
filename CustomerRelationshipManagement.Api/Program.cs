@@ -1,4 +1,5 @@
 using CustomerRelationshipManagement.Api.Middleware;
+using CustomerRelationshipManagement.Api.Services;
 using CustomerRelationshipManagement.CodeGenerator.Extensions;
 using CustomerRelationshipManagement.MetaORM.Extensions;
 using CustomerRelationshipManagement.MetaORM.Connection;
@@ -42,6 +43,7 @@ builder.Services.AddScoped<IDbConnection>(_ =>
 
 builder.Services.AddMetaORM(builder.Configuration);
 builder.Services.AddCodeGenerator();
+builder.Services.AddSingleton<IPageSchemaService, PageSchemaService>();
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {

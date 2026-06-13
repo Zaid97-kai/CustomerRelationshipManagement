@@ -23,16 +23,16 @@ public class Contact
         public Guid Id { get; set; } = Guid.NewGuid();
 
         /// <summary>
-        /// Name
+        /// name
         /// </summary>
-        [DynamicField("Name", ColumnName = "name", Type = FieldType.String)]
+        [DynamicField("name", ColumnName = "name", Type = FieldType.String)]
         public string Name { get; set; }
 
         /// <summary>
-        /// Phone
+        /// age
         /// </summary>
-        [DynamicField("Phone", ColumnName = "phone", Type = FieldType.String)]
-        public string Phone { get; set; }
+        [DynamicField("age", ColumnName = "age", Type = FieldType.Int)]
+        public int? Age { get; set; }
 
         /// <summary>
         /// Конструктор по умолчанию
