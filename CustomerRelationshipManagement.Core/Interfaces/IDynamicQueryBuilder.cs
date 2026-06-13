@@ -30,10 +30,12 @@ namespace CustomerRelationshipManagement.Core.Interfaces
             Dictionary<string, object> filters = null,
             string orderBy = null,
             int? limit = null,
-            int? offset = null);
+            int? offset = null,
+            bool enableSoftDelete = false);
 
         /// <summary>Построить INSERT запрос</summary>
-        (string Sql, object Parameters) BuildInsert(string tableName, Dictionary<string, object> data);
+        (string Sql, object Parameters) BuildInsert(string tableName, Dictionary<string, object> data,
+            bool enableSoftDelete = false, bool enableAudit = true);
 
         /// <summary>Построить UPDATE запрос</summary>
         (string Sql, object Parameters) BuildUpdate(string tableName,

@@ -11,13 +11,13 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
     public class SqlQueryBuilder : IDynamicQueryBuilder
     {
         private readonly string _defaultSchema;
-        private readonly bool _enableSoftDelete;
 
-        public SqlQueryBuilder(string defaultSchema = "dbo", bool enableSoftDelete = true)
+        public SqlQueryBuilder(string defaultSchema = "dbo")
         {
             _defaultSchema = defaultSchema;
-            _enableSoftDelete = enableSoftDelete;
         }
+
+        public string GetSchema() => _defaultSchema;
 
         public string BuildCreateTable(MetaEntity entity)
         {
@@ -73,7 +73,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
             if (oldField.ColumnName != newField.ColumnName)
             {
                 statements.Add(
-                    $"EXEC sp_rename '[ {_defaultSchema}].[{entity.TableName}].[{oldField.ColumnName}]', '{newField.ColumnName}', 'COLUMN';"
+                    $"EXEC sp_rename '[{_defaultSchema}].[{entity.TableName}].[{oldField.ColumnName}]', '{newField.ColumnName}', 'COLUMN';"
                 );
             }
 
@@ -94,19 +94,18 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
             Dictionary<string, object> filters = null,
             string orderBy = null,
             int? limit = null,
-            int? offset = null)
+            int? offset = null,
+            bool enableSoftDelete = false)
         {
             var parameters = new Dictionary<string, object>();
             var conditions = new List<string>();
 
-            // SELECT часть
             var selectColumns = columns == null || !columns.Any()
                 ? "*"
                 : string.Join(", ", columns.Select(c => $"[{c}]"));
 
             var sql = new StringBuilder($"SELECT {selectColumns} FROM [{_defaultSchema}].[{tableName}]");
 
-            // WHERE часть
             if (filters != null && filters.Any())
             {
                 foreach (var filter in filters)
@@ -117,8 +116,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 }
             }
 
-            // Мягкое удаление
-            if (_enableSoftDelete)
+            if (enableSoftDelete)
             {
                 conditions.Add("[IsDeleted] = 0");
             }
@@ -128,29 +126,23 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 sql.Append(" WHERE " + string.Join(" AND ", conditions));
             }
 
-            // ORDER BY
-            if (!string.IsNullOrEmpty(orderBy))
-            {
-                sql.Append($" ORDER BY {orderBy}");
-            }
+            var effectiveOrderBy = !string.IsNullOrEmpty(orderBy) ? orderBy : "(SELECT NULL)";
 
-            // OFFSET FETCH (пагинация)
             if (limit.HasValue)
             {
-                if (offset.HasValue)
-                {
-                    sql.Append($" OFFSET {offset.Value} ROWS FETCH NEXT {limit.Value} ROWS ONLY");
-                }
-                else
-                {
-                    sql.Append($" OFFSET 0 ROWS FETCH NEXT {limit.Value} ROWS ONLY");
-                }
+                sql.Append($" ORDER BY {effectiveOrderBy}");
+                sql.Append($" OFFSET {offset ?? 0} ROWS FETCH NEXT {limit.Value} ROWS ONLY");
+            }
+            else if (!string.IsNullOrEmpty(orderBy))
+            {
+                sql.Append($" ORDER BY {orderBy}");
             }
 
             return (sql.ToString(), parameters);
         }
 
-        public (string Sql, object Parameters) BuildInsert(string tableName, Dictionary<string, object> data)
+        public (string Sql, object Parameters) BuildInsert(string tableName, Dictionary<string, object> data,
+            bool enableSoftDelete = false, bool enableAudit = true)
         {
             var columns = new List<string>();
             var values = new List<string>();
@@ -164,21 +156,23 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 parameters[paramName] = item.Value;
             }
 
-            // Добавляем служебные поля
-            if (_enableSoftDelete)
+            if (enableSoftDelete && !data.ContainsKey("IsDeleted"))
             {
                 columns.Add("[IsDeleted]");
                 values.Add("0");
             }
 
-            columns.Add("[CreatedAt]");
-            values.Add("GETUTCDATE()");
+            if (enableAudit && !data.ContainsKey("CreatedAt"))
+            {
+                columns.Add("[CreatedAt]");
+                values.Add("GETUTCDATE()");
+            }
 
             var sql = $"""
-            INSERT INTO [{_defaultSchema}].[{tableName}] 
+            INSERT INTO [{_defaultSchema}].[{tableName}]
             ({string.Join(", ", columns)})
+            OUTPUT INSERTED.[Id]
             VALUES ({string.Join(", ", values)});
-            SELECT CAST(SCOPE_IDENTITY() as UNIQUEIDENTIFIER);
             """;
 
             return (sql, parameters);
@@ -214,7 +208,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
 
         public (string Sql, object Parameters) BuildDelete(string tableName, Guid id, bool softDelete = true)
         {
-            if (softDelete && _enableSoftDelete)
+            if (softDelete)
             {
                 // Мягкое удаление
                 var sql = $"""

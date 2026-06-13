@@ -65,7 +65,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
         /// <summary>Построить RENAME COLUMN запрос</summary>
         public string BuildRenameColumn(string tableName, string oldName, string newName)
         {
-            return $"EXEC sp_rename '[ {_schema}].[{tableName}].[{oldName}]', '{newName}', 'COLUMN';";
+            return $"EXEC sp_rename '[{_schema}].[{tableName}].[{oldName}]', '{newName}', 'COLUMN';";
         }
 
         /// <summary>Построить ADD CONSTRAINT запрос</summary>

@@ -9,63 +9,58 @@ using System.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 
-// Swagger configuration
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "Dynamic CRM API",
         Version = "v1",
-        Description = "API for dynamic entity management with automatic schema generation",
-        Contact = new OpenApiContact
-        {
-            Name = "CRM Team",
-            Email = "support@crm.com"
-        }
+        Description = "Low-code CRM — define entities, auto-generate DB tables and C# classes at runtime",
+        Contact = new OpenApiContact { Name = "CRM Team", Email = "support@crm.com" }
     });
-
     c.AddServer(new OpenApiServer { Url = "/", Description = "Main server" });
+
 });
 
-// Регистрация IDbConnection
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? builder.Configuration["Database:MetadataConnectionString"];
+// Single shared IDbConnection for metadata + data (same DB instance is fine for dev)
+var connectionString = builder.Configuration["Database:MetadataConnectionString"]
+    ?? builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("Database:MetadataConnectionString is required");
 
-builder.Services.AddScoped<IDbConnection>(sp =>
-    new SqlConnection(connectionString));
+builder.Services.AddScoped<IDbConnection>(_ =>
+{
+    var conn = new SqlConnection(connectionString);
+    conn.Open();
+    return conn;
+});
 
-// Add CRM components
 builder.Services.AddMetaORM(builder.Configuration);
 builder.Services.AddCodeGenerator();
 
-// API configuration
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
     options.SuppressModelStateInvalidFilter = false;
 });
 
-// CORS
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
-    {
-        policy.AllowAnyOrigin()
-              .AllowAnyMethod()
-              .AllowAnyHeader();
-    });
+        policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
 });
 
 var app = builder.Build();
 
-// Configure pipeline
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Dynamic CRM API v1");
+        c.RoutePrefix = string.Empty;
+    });
 }
 
 app.UseHttpsRedirection();
@@ -74,12 +69,6 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseAuthorization();
 app.MapControllers();
 
-// Ensure metadata tables exist
-using (var scope = app.Services.CreateScope())
-{
-    var connectionFactory = scope.ServiceProvider.GetRequiredService<DbConnectionFactory>();
-    var connection = await connectionFactory.GetMetadataConnectionAsync();
-    // Tables will be created on first repository usage
-}
-
 app.Run();
+
+public partial class Program { }

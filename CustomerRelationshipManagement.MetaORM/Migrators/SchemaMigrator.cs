@@ -30,6 +30,12 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
         {
             var sql = _queryBuilder.BuildCreateTable(entity);
 
+            // Убеждаемся, что подключение открыто
+            if (_connection.State != ConnectionState.Open)
+            {
+                _connection.Open();
+            }
+
             using var transaction = _connection.BeginTransaction();
             try
             {
@@ -51,6 +57,11 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
             {
                 transaction.Rollback();
                 throw;
+            }
+            finally
+            {
+                // Не закрываем подключение здесь, оно должно жить дальше
+                // _connection.Close();
             }
         }
 
@@ -160,6 +171,21 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
                         step.Sql = _alterBuilder.BuildAlterColumn(newEntity.TableName,
                             newEntity.Fields.First(f => f.ColumnName == change.NewColumn.ColumnName));
                     }
+
+                    await _connection.ExecuteAsync(step.Sql, transaction: transaction);
+                    step.Status = MigrationStepStatus.Executed;
+                    result.Steps.Add(step);
+                }
+
+                // Удаляем колонки
+                foreach (var column in diff.RemovedColumns)
+                {
+                    var step = new MigrationStep
+                    {
+                        Description = $"Удаление колонки {column.ColumnName}",
+                        IsDestructive = true,
+                        Sql = _alterBuilder.BuildDropColumnIfExists(newEntity.TableName, column.ColumnName)
+                    };
 
                     await _connection.ExecuteAsync(step.Sql, transaction: transaction);
                     step.Status = MigrationStepStatus.Executed;
