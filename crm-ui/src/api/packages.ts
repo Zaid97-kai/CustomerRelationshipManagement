@@ -36,6 +36,11 @@ export const packagesApi = {
     return http.delete(`/packages/${id}/elements/${elementId}`).then(r => r.data);
   },
 
+  /** Returns a map of elementId → ownerPackageName for all elements already claimed by some package. */
+  getClaimedElements(excludePackageId?: string): Promise<Record<string, string>> {
+    return http.get('/packages/claimed-elements', { params: { excludePackageId } }).then(r => r.data);
+  },
+
   /** Export — returns bundle directly (200) or {bundle, warnings} (207). */
   async exportBundle(id: string): Promise<ExportResult> {
     const res = await http.get(`/packages/${id}/export`, { validateStatus: s => s === 200 || s === 207 });

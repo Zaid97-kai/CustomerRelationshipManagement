@@ -12,6 +12,7 @@ namespace CustomerRelationshipManagement.Api.Services
         Task<PackageDto> SetStatusAsync(string id, string status);
         Task<PackageDto> AddElementAsync(string id, AddElementRequest request);
         Task<PackageDto> RemoveElementAsync(string id, string elementId);
+        Task<IReadOnlyDictionary<string, string>> GetClaimedElementsAsync(string? excludePackageId = null);
         Task<ExportResult> ExportAsync(string id);
         Task<ImportPreviewResult> PreviewImportAsync(PackageExportBundle bundle);
         Task<ImportResult> ApplyImportAsync(PackageExportBundle bundle, Dictionary<string, string> resolutions);

@@ -57,11 +57,17 @@ namespace CustomerRelationshipManagement.Api.Controllers
         public async Task<ActionResult<PackageDto>> Restore(string id)
             => Ok(await _svc.SetStatusAsync(id, "active"));
 
+        [HttpGet("claimed-elements")]
+        public async Task<ActionResult<Dictionary<string, string>>> GetClaimedElements(
+            [FromQuery] string? excludePackageId = null)
+            => Ok(await _svc.GetClaimedElementsAsync(excludePackageId));
+
         [HttpPost("{id}/elements")]
         public async Task<ActionResult<PackageDto>> AddElement(string id, [FromBody] AddElementRequest request)
         {
             try { return Ok(await _svc.AddElementAsync(id, request)); }
             catch (KeyNotFoundException) { return NotFound(new { message = $"Package '{id}' not found." }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
         }
 
         [HttpDelete("{id}/elements/{elementId}")]

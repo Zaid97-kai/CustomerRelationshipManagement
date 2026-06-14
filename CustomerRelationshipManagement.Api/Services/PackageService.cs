@@ -255,6 +255,17 @@ namespace CustomerRelationshipManagement.Api.Services
 
         public async Task<PackageDto> AddElementAsync(string id, AddElementRequest request)
         {
+            // Cross-package uniqueness: reject if this element is already owned by another package.
+            var claimedBy = await _db.QueryFirstOrDefaultAsync(
+                $"SELECT p.Name FROM [dbo].[{EL_TABLE}] pe " +
+                $"JOIN [dbo].[{PKG_TABLE}] p ON p.Id = pe.PackageId " +
+                "WHERE pe.ElementId = @elId AND pe.PackageId != @pkgId",
+                new { elId = request.ElementId, pkgId = Guid.Parse(id) });
+
+            if (claimedBy != null)
+                throw new InvalidOperationException(
+                    $"The object is already included in another package and cannot be added again");
+
             var exists = await _db.ExecuteScalarAsync<int>(
                 $"SELECT COUNT(1) FROM [dbo].[{EL_TABLE}] WHERE PackageId = @pkgId AND ElementId = @elId",
                 new { pkgId = Guid.Parse(id), elId = request.ElementId });
@@ -269,6 +280,25 @@ namespace CustomerRelationshipManagement.Api.Services
 
             await BumpVersionAndSyncManifest(id);
             return (await GetAsync(id))!;
+        }
+
+        public async Task<IReadOnlyDictionary<string, string>> GetClaimedElementsAsync(string? excludePackageId = null)
+        {
+            string sql = $"SELECT pe.ElementId, p.Name AS PackageName " +
+                         $"FROM [dbo].[{EL_TABLE}] pe " +
+                         $"JOIN [dbo].[{PKG_TABLE}] p ON p.Id = pe.PackageId";
+
+            object? param = null;
+            if (!string.IsNullOrWhiteSpace(excludePackageId) && Guid.TryParse(excludePackageId, out var excludeGuid))
+            {
+                sql += " WHERE pe.PackageId != @excludeId";
+                param = new { excludeId = excludeGuid };
+            }
+
+            var rows = await _db.QueryAsync(sql, param);
+            return rows.ToDictionary(
+                r => (string)r.ElementId,
+                r => (string)r.PackageName);
         }
 
         public async Task<PackageDto> RemoveElementAsync(string id, string elementId)
