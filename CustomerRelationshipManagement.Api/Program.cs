@@ -46,6 +46,7 @@ builder.Services.AddMetaORM(builder.Configuration);
 builder.Services.AddCodeGenerator();
 builder.Services.AddSingleton<IPageSchemaService, PageSchemaService>();
 builder.Services.AddSingleton<IWorkspaceService, WorkspaceService>();
+builder.Services.AddScoped<IPackageService, PackageService>();
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
@@ -68,6 +69,13 @@ if (app.Environment.IsDevelopment())
         c.SwaggerEndpoint("/swagger/v1/swagger.json", "Dynamic CRM API v1");
         c.RoutePrefix = string.Empty;
     });
+}
+
+// Ensure package DB tables exist on startup
+using (var scope = app.Services.CreateScope())
+{
+    var pkgSvc = scope.ServiceProvider.GetRequiredService<IPackageService>();
+    await pkgSvc.EnsureTablesAsync();
 }
 
 app.UseHttpsRedirection();

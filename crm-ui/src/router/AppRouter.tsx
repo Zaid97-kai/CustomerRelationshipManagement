@@ -2,12 +2,12 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import LoginPage from '../pages/LoginPage';
 import HomePage from '../pages/HomePage';
-import DevToolPage from '../pages/DevToolPage';
 import CreateEntityPage from '../pages/CreateEntityPage';
 import RecordListPage from '../pages/RecordListPage';
 import DynamicRecordPage from '../pages/DynamicRecordPage';
 import PageDesignerPage from '../pages/PageDesignerPage';
 import WorkspaceDesignerPage from '../pages/WorkspaceDesignerPage';
+import PackageManagerPage from '../pages/PackageManagerPage';
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const { isAuthenticated } = useAuth();
@@ -25,8 +25,8 @@ export default function AppRouter() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<Auth><HomePage /></Auth>} />
 
-        {/* Developer tool */}
-        <Route path="/dev" element={<Auth><DevToolPage /></Auth>} />
+        {/* Developer tool / Package Manager */}
+        <Route path="/dev" element={<Auth><PackageManagerPage /></Auth>} />
         <Route path="/dev/entities/new" element={<Auth><CreateEntityPage /></Auth>} />
         <Route path="/dev/workspace" element={<Auth><WorkspaceDesignerPage /></Auth>} />
 
