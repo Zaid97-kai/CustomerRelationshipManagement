@@ -227,7 +227,7 @@ public class SqlQueryBuilderTests
     public void BuildUpdate_ContainsWhereId()
     {
         var id = Guid.NewGuid();
-        var (sql, _) = _builder.BuildUpdate("products", id,
+        var (sql, _) = _builder.BuildUpdate(new CustomerRelationshipManagement.Core.Entities.MetaEntity() { TableName = "products" }, id,
             new Dictionary<string, object> { { "name", "Updated" } });
 
         sql.Should().Contain("WHERE [Id] = @Id");
@@ -236,7 +236,7 @@ public class SqlQueryBuilderTests
     [Fact]
     public void BuildUpdate_SetsUpdatedAt()
     {
-        var (sql, _) = _builder.BuildUpdate("products", Guid.NewGuid(),
+        var (sql, _) = _builder.BuildUpdate(new CustomerRelationshipManagement.Core.Entities.MetaEntity() { TableName = "products" }, Guid.NewGuid(),
             new Dictionary<string, object> { { "name", "X" } });
 
         sql.Should().Contain("[UpdatedAt] = GETUTCDATE()");
@@ -246,7 +246,7 @@ public class SqlQueryBuilderTests
     public void BuildUpdate_ParameterizesValues()
     {
         var id = Guid.NewGuid();
-        var (sql, parameters) = _builder.BuildUpdate("products", id,
+        var (sql, parameters) = _builder.BuildUpdate(new CustomerRelationshipManagement.Core.Entities.MetaEntity() { TableName = "products" }, id,
             new Dictionary<string, object> { { "name", "X" }, { "price", 1.0m } });
 
         var paramDict = (Dictionary<string, object>)parameters;

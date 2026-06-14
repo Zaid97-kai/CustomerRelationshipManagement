@@ -7,8 +7,30 @@ import {
 import { metaApi } from '../../api/meta';
 import { dataApi } from '../../api/data';
 import { getDefaultSchemaAsync } from '../../lib/schemaStorage';
+import ReferenceSelect from './ReferenceSelect';
 import type { ApiEntity } from '../../types/api';
 import type { PageSchema, PageSection, PageFieldItem, DisplayType } from '../../types/pageSchema';
+
+function enrichSchema(schema: PageSchema, entity: ApiEntity): PageSchema {
+  const byName = new Map(entity.fields.map(f => [f.name, f]));
+  return {
+    ...schema,
+    sections: schema.sections.map(sec => ({
+      ...sec,
+      items: sec.items.map(item => {
+        if (item.kind !== 'field') return item;
+        const fi = item as PageFieldItem;
+        const ef = byName.get(fi.fieldName);
+        if (!ef || (!ef.isForeignKey && !ef.referenceEntityName)) return fi;
+        return {
+          ...fi,
+          referenceEntityName: fi.referenceEntityName ?? ef.referenceEntityName ?? undefined,
+          displayType: fi.referenceEntityName ?? ef.referenceEntityName ? 'lookup' : fi.displayType,
+        };
+      }),
+    })),
+  };
+}
 
 // ─── Field renderer (copied from DynamicRecordPage) ──────────────────────────
 
@@ -85,6 +107,18 @@ function DynamicInput({
           ))}
         </div>
       );
+    case 'lookup':
+      if (item.referenceEntityName) {
+        return (
+          <ReferenceSelect
+            referenceEntityName={item.referenceEntityName}
+            value={value}
+            onChange={onChange}
+            required={item.required}
+          />
+        );
+      }
+      return <input type="text" className={`${base} font-mono`} value={str} onChange={e => onChange(e.target.value)} placeholder={item.placeholder || 'Enter ID…'} required={item.required} />;
     default:
       return <input type="text" className={base} value={str} onChange={e => onChange(e.target.value)} placeholder={item.placeholder || `Enter ${item.label.toLowerCase()}…`} required={item.required} />;
   }
@@ -192,7 +226,7 @@ export default function RecordFormPanel({ entityName, recordId, onBack }: Props)
         ]);
         if (cancelled) return;
         setEntity(ent);
-        setSchema(s);
+        setSchema(s ? enrichSchema(s, ent) : null);
         if (existingRecord) {
           const initial: Record<string, unknown> = {};
           ent.fields.filter(f => !f.isPrimaryKey).forEach(f => {
@@ -241,9 +275,11 @@ export default function RecordFormPanel({ entityName, recordId, onBack }: Props)
       .sort((a, b) => a.displayOrder - b.displayOrder)
       .map((f): PageFieldItem => ({
         id: f.id, kind: 'field', fieldId: f.id, fieldName: f.name,
-        fieldType: f.typeName || f.type, displayType: 'text',
+        fieldType: f.typeName || f.type,
+        displayType: f.isForeignKey && f.referenceEntityName ? 'lookup' : 'text',
         label: f.displayName || f.name, placeholder: '', helpText: '',
         required: !f.isNullable, readOnly: false, colSpan: 1,
+        referenceEntityName: f.referenceEntityName ?? undefined,
       })),
   }] : []);
 

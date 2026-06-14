@@ -37,7 +37,7 @@ namespace CustomerRelationshipManagement.Core.Entities
         /// <summary>
         /// Список полей сущности
         /// </summary>
-        public List<MetaField> Fields { get; set; } = new();
+        public List<MetaField>? Fields { get; set; } = new();
 
         /// <summary>
         /// Список индексов
@@ -51,6 +51,11 @@ namespace CustomerRelationshipManagement.Core.Entities
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? UpdatedAt { get; set; }
+
+        /// <summary>
+        /// Имя поля (String), которое используется как отображаемое значение в reference-полях других сущностей
+        /// </summary>
+        public string DisplayValueFieldName { get; set; }
 
         /// <summary>
         /// Включено ли мягкое удаление (IsDeleted флаг)
@@ -80,7 +85,8 @@ namespace CustomerRelationshipManagement.Core.Entities
                 CreatedAt = CreatedAt,
                 UpdatedAt = UpdatedAt,
                 EnableSoftDelete = EnableSoftDelete,
-                EnableAudit = EnableAudit
+                EnableAudit = EnableAudit,
+                DisplayValueFieldName = DisplayValueFieldName,
             };
         }
     }

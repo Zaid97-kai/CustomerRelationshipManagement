@@ -38,7 +38,7 @@ namespace CustomerRelationshipManagement.Core.Interfaces
             bool enableSoftDelete = false, bool enableAudit = true);
 
         /// <summary>Построить UPDATE запрос</summary>
-        (string Sql, object Parameters) BuildUpdate(string tableName,
+        (string Sql, object Parameters) BuildUpdate(MetaEntity entity,
             Guid id,
             Dictionary<string, object> data);
 

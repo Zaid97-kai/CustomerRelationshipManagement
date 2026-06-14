@@ -178,7 +178,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
             return (sql, parameters);
         }
 
-        public (string Sql, object Parameters) BuildUpdate(string tableName,
+        public (string Sql, object Parameters) BuildUpdate(MetaEntity entity,
             Guid id,
             Dictionary<string, object> data)
         {
@@ -192,13 +192,13 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 parameters[paramName] = item.Value;
             }
 
-            // Обновляем время изменения
-            sets.Add("[UpdatedAt] = GETUTCDATE()");
+            if(entity.EnableAudit)
+                sets.Add("[UpdatedAt] = GETUTCDATE()");
 
             parameters["@Id"] = id;
 
             var sql = $"""
-            UPDATE [{_defaultSchema}].[{tableName}]
+            UPDATE [{_defaultSchema}].[{entity.TableName}]
             SET {string.Join(", ", sets)}
             WHERE [Id] = @Id
             """;
@@ -279,6 +279,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 FieldType.Guid => "UNIQUEIDENTIFIER",
                 FieldType.Json => "NVARCHAR(MAX)",
                 FieldType.Money => "DECIMAL(19,4)",
+                FieldType.Reference => "UNIQUEIDENTIFIER",
                 _ => "NVARCHAR(MAX)"
             };
         }

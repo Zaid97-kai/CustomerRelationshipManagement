@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, Link2 } from 'lucide-react';
 import { metaApi } from '../../api/meta';
 import type { ApiEntity, ApiFieldType, CreateFieldPayload } from '../../types/api';
 
-const FIELD_TYPES: ApiFieldType[] = [
+const PRIMITIVE_TYPES: ApiFieldType[] = [
   'String', 'Int', 'Long', 'Decimal', 'Bool',
   'DateTime', 'Date', 'Time', 'Guid', 'Json',
   'Money', 'Email', 'Url', 'Phone', 'Color', 'Enum', 'Binary',
@@ -43,19 +43,51 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
   const [displayName, setDisplayName] = useState('');
   const [allowedValues, setAllowedValues] = useState('');
 
+  // Reference field state
+  const [allEntities, setAllEntities] = useState<ApiEntity[]>([]);
+  const [refEntity, setRefEntity] = useState('');
+  const [loadingEntities, setLoadingEntities] = useState(false);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Load sibling entities when Reference type is selected
+  useEffect(() => {
+    if (type !== 'Reference') return;
+    if (allEntities.length > 0) return;
+    setLoadingEntities(true);
+    metaApi.getAll(false)
+      .then(ents => {
+        setAllEntities(ents.filter(e => e.name !== entity.name));
+        if (ents.length > 0 && !refEntity) setRefEntity(ents[0].name);
+      })
+      .catch(() => setError('Failed to load entities'))
+      .finally(() => setLoadingEntities(false));
+  }, [type]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Auto-derive column name from field name
   useEffect(() => {
-    setColumnName(toSnakeCase(name));
-  }, [name]);
+    if (type === 'Reference' && refEntity) {
+      setColumnName(toSnakeCase(name || refEntity) + '_id');
+    } else {
+      setColumnName(toSnakeCase(name));
+    }
+  }, [name, type, refEntity]);
+
+  // When type switches to Reference, default the field name to the target entity name
+  useEffect(() => {
+    if (type === 'Reference' && refEntity && !name) {
+      setName(refEntity);
+    }
+  }, [refEntity]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleSaveField() {
     if (!name.trim()) { setError('Field name is required'); return; }
+    if (type === 'Reference' && !refEntity) { setError('Please select a target entity'); return; }
+
     setSaving(true);
     setError(null);
     try {
@@ -72,12 +104,16 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
         allowedValues: type === 'Enum' && allowedValues
           ? allowedValues.split(',').map(s => s.trim()).filter(Boolean)
           : undefined,
+        ...(type === 'Reference' ? { isForeignKey: true, referenceEntityName: refEntity } : {}),
         displayOrder: entity.fields.length,
       };
       await metaApi.addField(entity.name, payload);
       onSaved();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add field');
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        ?? (err instanceof Error ? err.message : 'Failed to add field');
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -118,15 +154,79 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
         <div className="px-6 py-4 overflow-y-auto flex-1">
           {elementType === 'field' ? (
             <div className="space-y-4">
+              {/* Type selector first so layout adapts */}
+              <div>
+                <label className="label">Field Type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setType('Reference')}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
+                      type === 'Reference'
+                        ? 'border-brand-500 bg-brand-50 text-brand-700'
+                        : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    <Link2 className="w-4 h-4" />
+                    Reference (FK)
+                  </button>
+                  <div>
+                    <select
+                      className="input-field"
+                      value={type === 'Reference' ? '' : type}
+                      onChange={e => { if (e.target.value) setType(e.target.value as ApiFieldType); }}
+                      onClick={() => { if (type === 'Reference') setType('String'); }}
+                    >
+                      {type === 'Reference' && <option value="">— Primitive type —</option>}
+                      {PRIMITIVE_TYPES.map(t => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Reference target entity picker */}
+              {type === 'Reference' && (
+                <div className="rounded-xl border border-brand-200 bg-brand-50 p-4 space-y-3">
+                  <p className="text-xs font-medium text-brand-700 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    Foreign key to another object
+                  </p>
+                  <div>
+                    <label className="label">Target Object *</label>
+                    {loadingEntities ? (
+                      <p className="text-sm text-slate-400">Loading objects…</p>
+                    ) : allEntities.length === 0 ? (
+                      <p className="text-sm text-slate-400">No other objects exist yet</p>
+                    ) : (
+                      <select
+                        className="input-field"
+                        value={refEntity}
+                        onChange={e => {
+                          setRefEntity(e.target.value);
+                          if (!name) setName(e.target.value);
+                        }}
+                      >
+                        {allEntities.map(e => (
+                          <option key={e.name} value={e.name}>
+                            {e.displayName || e.name} ({e.tableName})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="label">Field Name *</label>
                   <input
                     className="input-field"
-                    placeholder="e.g. FirstName"
+                    placeholder={type === 'Reference' ? (refEntity || 'e.g. Customer') : 'e.g. FirstName'}
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    autoFocus
+                    autoFocus={type !== 'Reference'}
                   />
                 </div>
                 <div>
@@ -150,18 +250,20 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
                     placeholder="auto"
                   />
                 </div>
-                <div>
-                  <label className="label">Type</label>
-                  <select
-                    className="input-field"
-                    value={type}
-                    onChange={e => setType(e.target.value as ApiFieldType)}
-                  >
-                    {FIELD_TYPES.map(t => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
+                {type !== 'Reference' && (
+                  <div>
+                    <label className="label">Type</label>
+                    <select
+                      className="input-field"
+                      value={type}
+                      onChange={e => setType(e.target.value as ApiFieldType)}
+                    >
+                      {PRIMITIVE_TYPES.map(t => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {type === 'String' && (
@@ -189,15 +291,17 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
                 </div>
               )}
 
-              <div>
-                <label className="label">Default Value</label>
-                <input
-                  className="input-field"
-                  value={defaultValue}
-                  onChange={e => setDefaultValue(e.target.value)}
-                  placeholder="Optional"
-                />
-              </div>
+              {type !== 'Reference' && (
+                <div>
+                  <label className="label">Default Value</label>
+                  <input
+                    className="input-field"
+                    value={defaultValue}
+                    onChange={e => setDefaultValue(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-3 pt-1">
                 {([

@@ -5,7 +5,7 @@ export type ApiFieldType =
   | 'String' | 'Int' | 'Long' | 'Decimal' | 'Bool'
   | 'DateTime' | 'Date' | 'Time' | 'Guid' | 'Json'
   | 'Money' | 'Email' | 'Url' | 'Phone' | 'Color'
-  | 'Enum' | 'Binary';
+  | 'Enum' | 'Binary' | 'Reference';
 
 export interface ApiField {
   id: string;
@@ -42,6 +42,7 @@ export interface ApiEntity {
   schemaVersion: number;
   enableSoftDelete: boolean;
   enableAudit: boolean;
+  displayValueFieldName: string | null;
   createdAt: string;
   updatedAt: string | null;
   fields: ApiField[];
@@ -77,6 +78,7 @@ export interface CreateEntityPayload {
   description?: string;
   enableSoftDelete?: boolean;
   enableAudit?: boolean;
+  displayValueFieldName?: string | null;
   fields: CreateFieldPayload[];
 }
 

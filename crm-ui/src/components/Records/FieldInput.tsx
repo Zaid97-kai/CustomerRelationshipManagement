@@ -1,4 +1,5 @@
 import type { ApiField } from '../../types/api';
+import ReferenceSelect from './ReferenceSelect';
 
 interface Props {
   field: ApiField;
@@ -148,6 +149,17 @@ export default function FieldInput({ field, value, onChange, readOnly = false }:
             required={required}
             disabled={readOnly}
             placeholder="{}"
+          />
+        );
+
+      case 'Reference':
+        return (
+          <ReferenceSelect
+            referenceEntityName={field.referenceEntityName ?? ''}
+            value={value}
+            onChange={onChange}
+            required={required}
+            disabled={readOnly}
           />
         );
 

@@ -60,6 +60,9 @@ namespace CustomerRelationshipManagement.Core.Enums
         Enum = 16,
 
         /// <summary>Бинарные данные (BLOB)</summary>
-        Binary = 17
+        Binary = 17,
+
+        /// <summary>Ссылка на другой объект (UNIQUEIDENTIFIER + FOREIGN KEY)</summary>
+        Reference = 18
     }
 }
