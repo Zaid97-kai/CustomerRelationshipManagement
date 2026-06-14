@@ -174,8 +174,10 @@ function ObjectsTab() {
       await metaApi.delete(entity.name);
       setSelected(null);
       loadEntities();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Delete failed');
+    } catch (err: unknown) {
+      const serverMsg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      alert(serverMsg ?? (err instanceof Error ? err.message : 'Delete failed'));
     }
   }
 

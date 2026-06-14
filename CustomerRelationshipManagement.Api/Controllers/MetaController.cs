@@ -39,6 +39,22 @@ namespace CustomerRelationshipManagement.Api.Controllers
             var entity = MapToEntity(request);
             var created = await _metaRepo.CreateAsync(entity);
             await _migrator.CreateTableAsync(created);
+
+            // Add FK constraints for any Reference fields declared at creation time
+            foreach (var field in created.Fields.Where(f => f.IsForeignKey && !string.IsNullOrEmpty(f.ReferenceEntityName)))
+            {
+                try
+                {
+                    var refEntity = await _metaRepo.GetByNameAsync(field.ReferenceEntityName);
+                    await _migrator.AddForeignKeyAsync(created.TableName, field.ColumnName, refEntity.TableName);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not add FK constraint for field {Field} referencing {Ref}",
+                        field.Name, field.ReferenceEntityName);
+                }
+            }
+
             await _codeGenerator.GenerateClassAsync(created);
 
             return CreatedAtAction(nameof(GetEntity), new { name = created.Name }, MapToResponse(created));
@@ -71,19 +87,23 @@ namespace CustomerRelationshipManagement.Api.Controllers
             entity.Description = request.Description ?? entity.Description;
             entity.EnableSoftDelete = request.EnableSoftDelete;
             entity.EnableAudit = request.EnableAudit;
+            entity.DisplayValueFieldName = request.DisplayValueFieldName;
 
             if (request.Fields != null)
                 UpdateFields(entity, request.Fields);
 
             var updated = await _metaRepo.UpdateAsync(entity);
 
-            // Migrate DB schema
-            var migrationResult = await _migrator.MigrateAsync(oldEntity, updated);
-            if (!migrationResult.Success)
+            // Only run schema migration when field definitions were actually changed
+            if (request.Fields != null)
             {
-                _logger.LogError("Schema migration failed for {EntityName}: {Errors}",
-                    name, string.Join(", ", migrationResult.Errors));
-                return BadRequest(new { Message = "Schema migration failed", Errors = migrationResult.Errors });
+                var migrationResult = await _migrator.MigrateAsync(oldEntity, updated);
+                if (!migrationResult.Success)
+                {
+                    _logger.LogError("Schema migration failed for {EntityName}: {Errors}",
+                        name, string.Join(", ", migrationResult.Errors));
+                    return BadRequest(new { Message = "Schema migration failed", Errors = migrationResult.Errors });
+                }
             }
 
             await _codeGenerator.UpdateClassAsync(updated);
@@ -96,6 +116,26 @@ namespace CustomerRelationshipManagement.Api.Controllers
         public async Task<IActionResult> DeleteEntity(string name)
         {
             var entity = await _metaRepo.GetByNameAsync(name);
+
+            // Refuse deletion if any other entity holds a Reference (FK) field pointing to this one.
+            var allEntities = await _metaRepo.GetAllAsync(includeSystem: false);
+            var dependents = allEntities
+                .Where(e => e.Id != entity.Id)
+                .Where(e => e.Fields.Any(f =>
+                    f.IsForeignKey &&
+                    string.Equals(f.ReferenceEntityName, name, StringComparison.OrdinalIgnoreCase)))
+                .Select(e => e.DisplayName ?? e.Name)
+                .ToList();
+
+            if (dependents.Count > 0)
+            {
+                var list = string.Join(", ", dependents.Select(d => $"\"{d}\""));
+                return Conflict(new
+                {
+                    Message = $"Cannot delete \"{name}\": it is referenced by {list}. " +
+                              "Remove the reference fields first, then delete this object."
+                });
+            }
 
             await _migrator.DropTableAsync(entity.TableName);
             await _metaRepo.DeleteAsync(entity.Id);
@@ -111,6 +151,17 @@ namespace CustomerRelationshipManagement.Api.Controllers
         {
             var entity = await _metaRepo.GetByNameAsync(name);
 
+            // Validate Reference field
+            if (request.Type == FieldType.Reference)
+            {
+                if (string.IsNullOrWhiteSpace(request.ReferenceEntityName))
+                    return BadRequest(new { Message = "ReferenceEntityName is required for Reference type fields" });
+                try { await _metaRepo.GetByNameAsync(request.ReferenceEntityName); }
+                catch { return BadRequest(new { Message = $"Referenced entity '{request.ReferenceEntityName}' does not exist" }); }
+            }
+
+            var oldEntity = entity.Clone();
+
             var field = new MetaField
             {
                 Id = Guid.NewGuid(),
@@ -120,6 +171,8 @@ namespace CustomerRelationshipManagement.Api.Controllers
                     ? ToSnakeCase(request.Name)
                     : request.ColumnName,
                 Type = request.Type,
+                IsForeignKey = request.Type == FieldType.Reference || request.IsForeignKey,
+                ReferenceEntityName = request.ReferenceEntityName,
                 IsNullable = request.IsNullable,
                 MaxLength = request.Type == FieldType.String ? request.MaxLength : null,
                 DefaultValue = request.DefaultValue,
@@ -135,10 +188,22 @@ namespace CustomerRelationshipManagement.Api.Controllers
 
             await _metaRepo.AddFieldAsync(entity.Id, field);
 
-            // Add column to actual DB table
-            var addColumnSql = $"ALTER TABLE [dbo].[{entity.TableName}] ADD [{field.ColumnName}] {GetSqlType(field)} {(field.IsNullable ? "NULL" : "NOT NULL")}";
-            // Re-fetch entity, regenerate class
+            // Apply schema migration (adds the column to the actual DB table)
             var updatedEntity = await _metaRepo.GetByNameAsync(name);
+            var migrationResult = await _migrator.MigrateAsync(oldEntity, updatedEntity);
+            if (!migrationResult.Success)
+            {
+                await _metaRepo.RemoveFieldAsync(field.Id);
+                return BadRequest(new { Message = "Schema migration failed", Errors = migrationResult.Errors });
+            }
+
+            // Add FK constraint for Reference fields
+            if (request.Type == FieldType.Reference)
+            {
+                var refEntity = await _metaRepo.GetByNameAsync(request.ReferenceEntityName!);
+                await _migrator.AddForeignKeyAsync(entity.TableName, field.ColumnName, refEntity.TableName);
+            }
+
             await _codeGenerator.UpdateClassAsync(updatedEntity);
 
             return Ok(new FieldResponse
@@ -147,6 +212,8 @@ namespace CustomerRelationshipManagement.Api.Controllers
                 Name = field.Name,
                 ColumnName = field.ColumnName,
                 Type = field.Type,
+                IsForeignKey = field.IsForeignKey,
+                ReferenceEntityName = field.ReferenceEntityName,
                 IsNullable = field.IsNullable,
                 MaxLength = field.MaxLength,
                 DefaultValue = field.DefaultValue,
@@ -170,10 +237,18 @@ namespace CustomerRelationshipManagement.Api.Controllers
             if (field.IsPrimaryKey)
                 return BadRequest("Cannot remove primary key field");
 
+            var oldEntity = entity.Clone();
+
+            // Drop FK constraint before dropping the column so SQL Server doesn't reject the DROP COLUMN
+            if (field.IsForeignKey)
+                await _migrator.DropForeignKeyIfExistsAsync(entity.TableName, field.ColumnName);
+
             await _metaRepo.RemoveFieldAsync(fieldId);
 
-            // Drop column from table
+            // Apply schema migration (drops the column from the actual DB table)
             var updatedEntity = await _metaRepo.GetByNameAsync(name);
+            await _migrator.MigrateAsync(oldEntity, updatedEntity);
+
             await _codeGenerator.UpdateClassAsync(updatedEntity);
 
             return NoContent();
@@ -260,6 +335,7 @@ namespace CustomerRelationshipManagement.Api.Controllers
                 SchemaVersion = entity.SchemaVersion,
                 EnableSoftDelete = entity.EnableSoftDelete,
                 EnableAudit = entity.EnableAudit,
+                DisplayValueFieldName = entity.DisplayValueFieldName,
                 CreatedAt = entity.CreatedAt,
                 UpdatedAt = entity.UpdatedAt,
                 Fields = entity.Fields.Select(f => new FieldResponse
@@ -317,6 +393,7 @@ namespace CustomerRelationshipManagement.Api.Controllers
                 FieldType.Guid => "UNIQUEIDENTIFIER",
                 FieldType.Json => "NVARCHAR(MAX)",
                 FieldType.Money => "DECIMAL(19,4)",
+                FieldType.Reference => "UNIQUEIDENTIFIER",
                 _ => "NVARCHAR(MAX)"
             };
         }

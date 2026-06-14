@@ -1,27 +1,14 @@
 {
   "id": "default",
   "name": "Default Workspace",
-  "updatedAt": "2026-06-13T20:45:53.2274286Z",
+  "updatedAt": "2026-06-14T15:45:16.3216297Z",
   "sections": [
     {
       "id": "79dd95e3-3c88-4cec-85e7-7e9165e673c9",
       "label": "Constructor",
       "icon": "Users",
       "order": 0,
-      "items": [
-        {
-          "id": "79d474f9-dab1-4912-8ae4-df68e1205e2b",
-          "label": "contact",
-          "entityName": "contact",
-          "order": 0
-        },
-        {
-          "id": "2be9083e-279f-464c-bd42-b59cd64b721c",
-          "label": "car",
-          "entityName": "car",
-          "order": 1
-        }
-      ]
+      "items": []
     }
   ]
 }

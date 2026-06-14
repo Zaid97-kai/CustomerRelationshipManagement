@@ -38,8 +38,8 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         }
 
         public async Task<IEnumerable<object>> GetAllAsync(string entityName,
-            Dictionary<string, object> filters = null,
-            string orderBy = null,
+            Dictionary<string, object> filters = null!,
+            string orderBy = null!,
             int? limit = null,
             int? offset = null)
         {
@@ -62,7 +62,7 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
-            var mapped = MapToColumnNames(entity.Fields, data);
+            var mapped = MapToColumnNames(entity.Fields!, data);
 
             if (!mapped.ContainsKey("Id"))
                 mapped["Id"] = Guid.NewGuid();
@@ -79,9 +79,9 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
-            var mapped = MapToColumnNames(entity.Fields, data);
+            var mapped = MapToColumnNames(entity.Fields!, data);
 
-            var (sql, parameters) = _queryBuilder.BuildUpdate(entity.TableName, id, mapped);
+            var (sql, parameters) = _queryBuilder.BuildUpdate(entity, id, mapped);
 
             return await _connection.ExecuteAsync(sql, parameters);
         }
@@ -119,17 +119,17 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
             return await _connection.ExecuteAsync(sql, parameters);
         }
 
-        public async Task<dynamic> QueryFirstOrDefaultAsync(string sql, object parameters = null)
+        public async Task<dynamic> QueryFirstOrDefaultAsync(string sql, object parameters = null!)
         {
             return await _connection.QueryFirstOrDefaultAsync<dynamic>(sql, parameters);
         }
 
-        public async Task<IEnumerable<dynamic>> QueryAsync(string sql, object parameters = null)
+        public async Task<IEnumerable<dynamic>> QueryAsync(string sql, object parameters = null!)
         {
             return await _connection.QueryAsync(sql, parameters);
         }
 
-        public async Task<int> ExecuteAsync(string sql, object parameters = null)
+        public async Task<int> ExecuteAsync(string sql, object parameters = null!)
         {
             return await _connection.ExecuteAsync(sql, parameters);
         }
@@ -137,7 +137,7 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         /// <summary>
         /// Получить количество записей по фильтру
         /// </summary>
-        public async Task<int> CountAsync(string entityName, Dictionary<string, object> filters = null)
+        public async Task<int> CountAsync(string entityName, Dictionary<string, object> filters = null!)
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
 
@@ -181,8 +181,8 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         public async Task<PagedResult<object>> GetPagedAsync(string entityName,
             int page = 1,
             int pageSize = 20,
-            Dictionary<string, object> filters = null,
-            string orderBy = null)
+            Dictionary<string, object> filters = null!,
+            string orderBy = null!)
         {
             if (page < 1) page = 1;
             if (pageSize < 1) pageSize = 20;
@@ -198,7 +198,7 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
                 Page = page,
                 PageSize = pageSize,
                 TotalCount = totalCount,
-                Items = items.ToList()
+                Items = [.. items]
             };
         }
     }

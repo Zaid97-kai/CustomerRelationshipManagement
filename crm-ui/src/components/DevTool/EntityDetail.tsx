@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Database, Key, Hash, Calendar, Trash2, Edit3,
-  Plus, RefreshCw, CheckCircle2, AlertCircle, Table2,
+  Plus, RefreshCw, CheckCircle2, AlertCircle, Table2, Link2,
 } from 'lucide-react';
 import type { ApiEntity, ApiField } from '../../types/api';
 import { metaApi } from '../../api/meta';
@@ -25,8 +25,9 @@ const TYPE_BADGE: Record<string, string> = {
   Url:      'bg-sky-100 text-sky-700',
   Phone:    'bg-indigo-100 text-indigo-700',
   Color:    'bg-fuchsia-100 text-fuchsia-700',
-  Enum:     'bg-amber-100 text-amber-700',
-  Binary:   'bg-stone-100 text-stone-600',
+  Enum:      'bg-amber-100 text-amber-700',
+  Binary:    'bg-stone-100 text-stone-600',
+  Reference: 'bg-green-100 text-green-700',
 };
 
 function FieldRow({
@@ -59,6 +60,12 @@ function FieldRow({
         <span className={`text-xs font-medium rounded-md px-2 py-0.5 ${TYPE_BADGE[field.typeName] ?? 'bg-slate-100 text-slate-600'}`}>
           {field.typeName}
         </span>
+        {field.isForeignKey && field.referenceEntityName && (
+          <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-green-700 font-medium">
+            <Link2 className="w-3 h-3" />
+            {field.referenceEntityName}
+          </span>
+        )}
       </td>
       <td className="px-4 py-2.5 text-xs text-center">
         {field.isNullable ? (

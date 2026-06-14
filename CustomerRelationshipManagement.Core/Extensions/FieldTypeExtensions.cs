@@ -30,6 +30,7 @@ namespace CustomerRelationshipManagement.Core.Extensions
                 FieldType.Phone => "string",
                 FieldType.Color => "string",
                 FieldType.Enum => "string",
+                FieldType.Reference => "Guid",
                 _ => "object"
             };
 
@@ -63,6 +64,7 @@ namespace CustomerRelationshipManagement.Core.Extensions
                 FieldType.Guid => "UNIQUEIDENTIFIER",
                 FieldType.Json => "NVARCHAR(MAX)",
                 FieldType.Money => "DECIMAL(19,4)",
+                FieldType.Reference => "UNIQUEIDENTIFIER",
                 _ => "NVARCHAR(MAX)"
             };
         }
@@ -82,6 +84,7 @@ namespace CustomerRelationshipManagement.Core.Extensions
                 FieldType.Guid => "UUID",
                 FieldType.Json => "JSONB",
                 FieldType.Money => "MONEY",
+                FieldType.Reference => "UUID",
                 _ => "TEXT"
             };
         }
@@ -101,6 +104,7 @@ namespace CustomerRelationshipManagement.Core.Extensions
                 FieldType.Guid => "TEXT",
                 FieldType.Json => "TEXT",
                 FieldType.Money => "REAL",
+                FieldType.Reference => "TEXT",
                 _ => "TEXT"
             };
         }
@@ -120,6 +124,7 @@ namespace CustomerRelationshipManagement.Core.Extensions
                 FieldType.Time => typeof(TimeSpan),
                 FieldType.Guid => typeof(Guid),
                 FieldType.Json => typeof(string),
+                FieldType.Reference => typeof(Guid),
                 _ => typeof(object)
             };
         }

@@ -1,0 +1,47 @@
+{
+  "id": "793dcd7a-5427-4d90-9ab2-c5634fa33e32",
+  "name": "Main Form",
+  "entityName": "car",
+  "title": "car \u2014 Main Form",
+  "version": 2,
+  "createdAt": "2026-06-14T16:57:28.5734795Z",
+  "updatedAt": "2026-06-14T17:06:43.6654226Z",
+  "sections": [
+    {
+      "id": "201c7433-3c26-4ece-8cef-ab4909aa6a21",
+      "title": "Section 1",
+      "collapsible": false,
+      "columns": 2,
+      "items": [
+        {
+          "id": "45e440d8-2161-4acd-8c87-58ed31b1d79a",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "0ae53e05-c804-456f-861f-4daf8e6b89a8",
+          "fieldName": "Name",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "Name",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        },
+        {
+          "id": "40ec017b-4685-49da-8e3a-40938f933f67",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "1f9ddb8e-7e8c-44bb-abc6-401ee10215e6",
+          "fieldName": "contact",
+          "fieldType": "Reference",
+          "displayType": "lookup",
+          "label": "contact",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        }
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@ namespace CustomerRelationshipManagement.Api.Models.Responses
         public int SchemaVersion { get; set; }
         public bool EnableSoftDelete { get; set; }
         public bool EnableAudit { get; set; }
+        public string DisplayValueFieldName { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
         public List<FieldResponse> Fields { get; set; } = new();

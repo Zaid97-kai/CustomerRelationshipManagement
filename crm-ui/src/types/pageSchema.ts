@@ -26,8 +26,9 @@ export const DISPLAY_TYPES_FOR: Record<string, DisplayType[]> = {
   Url:      ['url', 'text'],
   Phone:    ['phone', 'text'],
   Color:    ['color', 'text'],
-  Enum:     ['select', 'radio'],
-  Binary:   [],
+  Enum:      ['select', 'radio'],
+  Binary:    [],
+  Reference: ['lookup'],
 };
 
 export const DISPLAY_TYPE_LABEL: Record<DisplayType, string> = {
@@ -74,6 +75,7 @@ export interface PageFieldItem {
   readOnly: boolean;
   colSpan: 1 | 2 | 3;
   allowedValues?: string[];       // for select/radio
+  referenceEntityName?: string;   // for lookup (Reference FK) fields
   visibility?: VisibilityCondition;
 }
 

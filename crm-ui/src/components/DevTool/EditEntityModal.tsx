@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Save } from 'lucide-react';
+import { X, Save, Tag } from 'lucide-react';
 import { metaApi } from '../../api/meta';
 import type { ApiEntity } from '../../types/api';
 
@@ -14,8 +14,14 @@ export default function EditEntityModal({ entity, onClose, onSaved }: Props) {
   const [description, setDescription] = useState(entity.description || '');
   const [softDelete, setSoftDelete] = useState(entity.enableSoftDelete);
   const [audit, setAudit] = useState(entity.enableAudit);
+  const [displayValueFieldName, setDisplayValueFieldName] = useState(entity.displayValueFieldName || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Only String fields (non-PK) are valid display values
+  const stringFields = entity.fields.filter(
+    f => !f.isPrimaryKey && f.typeName === 'String',
+  ).sort((a, b) => a.displayOrder - b.displayOrder);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -32,6 +38,7 @@ export default function EditEntityModal({ entity, onClose, onSaved }: Props) {
         description,
         enableSoftDelete: softDelete,
         enableAudit: audit,
+        displayValueFieldName: displayValueFieldName || null,
       });
       onSaved();
     } catch (err) {
@@ -80,7 +87,37 @@ export default function EditEntityModal({ entity, onClose, onSaved }: Props) {
             />
           </div>
 
-          <div className="space-y-3 pt-1">
+          {/* Display Value Field */}
+          <div>
+            <label className="label flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5 text-slate-400" />
+              Display Value Field
+            </label>
+            <p className="text-xs text-slate-400 mb-1.5">
+              The field shown as the label when this object appears in reference dropdowns.
+              Only String fields are allowed.
+            </p>
+            {stringFields.length === 0 ? (
+              <p className="text-xs text-slate-400 italic">
+                No String fields available. Add a String field first.
+              </p>
+            ) : (
+              <select
+                className="input-field"
+                value={displayValueFieldName}
+                onChange={e => setDisplayValueFieldName(e.target.value)}
+              >
+                <option value="">— auto (first string field) —</option>
+                {stringFields.map(f => (
+                  <option key={f.id} value={f.name}>
+                    {f.displayName || f.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-1 border-t border-slate-100">
             <label className="flex items-center justify-between gap-3 cursor-pointer">
               <div>
                 <p className="text-sm font-medium text-slate-700">Soft Delete</p>
@@ -91,9 +128,7 @@ export default function EditEntityModal({ entity, onClose, onSaved }: Props) {
                 onClick={() => setSoftDelete(v => !v)}
                 className={`relative w-10 h-5 rounded-full transition-colors ${softDelete ? 'bg-brand-600' : 'bg-slate-200'}`}
               >
-                <span
-                  className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${softDelete ? 'translate-x-5' : ''}`}
-                />
+                <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${softDelete ? 'translate-x-5' : ''}`} />
               </button>
             </label>
 
@@ -107,9 +142,7 @@ export default function EditEntityModal({ entity, onClose, onSaved }: Props) {
                 onClick={() => setAudit(v => !v)}
                 className={`relative w-10 h-5 rounded-full transition-colors ${audit ? 'bg-brand-600' : 'bg-slate-200'}`}
               >
-                <span
-                  className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${audit ? 'translate-x-5' : ''}`}
-                />
+                <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${audit ? 'translate-x-5' : ''}`} />
               </button>
             </label>
           </div>

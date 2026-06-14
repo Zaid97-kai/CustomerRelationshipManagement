@@ -23,9 +23,9 @@ public class Contact
         public Guid Id { get; set; } = Guid.NewGuid();
 
         /// <summary>
-        /// name
+        /// Name
         /// </summary>
-        [DynamicField("name", ColumnName = "name", Type = FieldType.String)]
+        [DynamicField("Name", ColumnName = "name", Type = FieldType.String)]
         public string Name { get; set; }
 
         /// <summary>

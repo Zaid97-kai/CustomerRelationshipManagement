@@ -34,6 +34,7 @@ const TYPE_BADGE: Record<string, string> = {
   Url:'bg-sky-100 text-sky-700', Phone:'bg-indigo-100 text-indigo-700',
   Color:'bg-fuchsia-100 text-fuchsia-700', Enum:'bg-amber-100 text-amber-700',
   Binary:'bg-stone-100 text-stone-600',
+  Reference:'bg-green-100 text-green-700',
 };
 
 const GRID: Record<number, string> = { 1:'grid-cols-1', 2:'grid-cols-2', 3:'grid-cols-3' };
@@ -557,6 +558,7 @@ export default function PageDesignerPage() {
       required: !field.isNullable,
       readOnly: false,
       colSpan: 1,
+      referenceEntityName: field.referenceEntityName ?? undefined,
     };
     setSchema({
       ...schema,

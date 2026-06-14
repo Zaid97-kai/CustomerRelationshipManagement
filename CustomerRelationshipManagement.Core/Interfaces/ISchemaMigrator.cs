@@ -22,5 +22,11 @@ namespace CustomerRelationshipManagement.Core.Interfaces
 
         /// <summary>Проверить совместимость миграции</summary>
         Task<MigrationValidation> ValidateMigrationAsync(MetaEntity oldEntity, MetaEntity newEntity);
+
+        /// <summary>Добавить FOREIGN KEY constraint на существующую колонку</summary>
+        Task AddForeignKeyAsync(string tableName, string columnName, string referencedTableName);
+
+        /// <summary>Удалить FOREIGN KEY constraint по колонке (если существует)</summary>
+        Task DropForeignKeyIfExistsAsync(string tableName, string columnName);
     }
 }

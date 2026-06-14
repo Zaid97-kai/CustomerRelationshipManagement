@@ -237,6 +237,30 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
             return result;
         }
 
+        public async Task AddForeignKeyAsync(string tableName, string columnName, string referencedTableName)
+        {
+            var constraintName = $"FK_{tableName}_{columnName}";
+            var sql = _alterBuilder.BuildAddForeignKey(tableName, constraintName, columnName, referencedTableName, "Id");
+            await _connection.ExecuteAsync(sql);
+        }
+
+        public async Task DropForeignKeyIfExistsAsync(string tableName, string columnName)
+        {
+            // Lookup the FK constraint name by table + column rather than relying on naming convention,
+            // in case the constraint was created with a different name.
+            var sql = $"""
+            DECLARE @cn NVARCHAR(200)
+            SELECT TOP 1 @cn = fk.name
+            FROM sys.foreign_keys fk
+            INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+            INNER JOIN sys.columns c ON fkc.parent_object_id = c.object_id AND fkc.parent_column_id = c.column_id
+            WHERE OBJECT_NAME(fk.parent_object_id) = '{tableName}' AND c.name = '{columnName}'
+            IF @cn IS NOT NULL
+                EXEC('ALTER TABLE [dbo].[{tableName}] DROP CONSTRAINT [' + @cn + ']')
+            """;
+            await _connection.ExecuteAsync(sql);
+        }
+
         public async Task<MigrationValidation> ValidateMigrationAsync(MetaEntity oldEntity, MetaEntity newEntity)
         {
             var validation = new MigrationValidation();

@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug CRM UI (Chrome)",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/crm-ui/src",
+      "sourceMapPathOverrides": {
+        "/@fs/*": "${workspaceFolder}/crm-ui/*"
+      },
+      "preLaunchTask": "Start Vite Dev Server"
+    },
+    {
+      "name": "Attach to Chrome (CRM UI)",
+      "type": "chrome",
+      "request": "attach",
+      "port": 9222,
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/crm-ui/src",
+      "sourceMapPathOverrides": {
+        "/@fs/*": "${workspaceFolder}/crm-ui/*"
+      }
+    }
+  ]
+}

@@ -181,6 +181,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
                 FieldType.Guid => "UNIQUEIDENTIFIER",
                 FieldType.Json => "NVARCHAR(MAX)",
                 FieldType.Money => "DECIMAL(19,4)",
+                FieldType.Reference => "UNIQUEIDENTIFIER",
                 _ => "NVARCHAR(MAX)"
             };
         }

@@ -129,6 +129,16 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
 
             await _connection.ExecuteAsync(createEntitiesTable);
             await _connection.ExecuteAsync(createFieldsTable);
+
+            // Add DisplayValueFieldName column if it doesn't exist yet (schema migration for existing DBs)
+            var addDisplayValueFieldName = $"""
+            IF NOT EXISTS (
+                SELECT * FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME='{METADATA_TABLE}' AND COLUMN_NAME='DisplayValueFieldName'
+            )
+            ALTER TABLE [dbo].[{METADATA_TABLE}] ADD [DisplayValueFieldName] NVARCHAR(200) NULL
+            """;
+            await _connection.ExecuteAsync(addDisplayValueFieldName);
         }
 
         public async Task<MetaEntity> CreateAsync(MetaEntity entity)
@@ -143,9 +153,9 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
 
             // Вставляем сущность
             var insertEntitySql = $"""
-            INSERT INTO [dbo].[{METADATA_TABLE}] 
-            (Id, Name, TableName, DisplayName, Description, SchemaVersion, EnableSoftDelete, EnableAudit)
-            VALUES (@Id, @Name, @TableName, @DisplayName, @Description, @SchemaVersion, @EnableSoftDelete, @EnableAudit)
+            INSERT INTO [dbo].[{METADATA_TABLE}]
+            (Id, Name, TableName, DisplayName, Description, SchemaVersion, EnableSoftDelete, EnableAudit, DisplayValueFieldName)
+            VALUES (@Id, @Name, @TableName, @DisplayName, @Description, @SchemaVersion, @EnableSoftDelete, @EnableAudit, @DisplayValueFieldName)
             """;
 
             await _connection.ExecuteAsync(insertEntitySql, entity);
@@ -164,14 +174,15 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         public async Task<MetaEntity> UpdateAsync(MetaEntity entity)
         {
             var updateEntitySql = $"""
-            UPDATE [dbo].[{METADATA_TABLE}] 
-            SET Name = @Name, 
-                TableName = @TableName, 
+            UPDATE [dbo].[{METADATA_TABLE}]
+            SET Name = @Name,
+                TableName = @TableName,
                 DisplayName = @DisplayName,
                 Description = @Description,
                 SchemaVersion = @SchemaVersion,
                 EnableSoftDelete = @EnableSoftDelete,
                 EnableAudit = @EnableAudit,
+                DisplayValueFieldName = @DisplayValueFieldName,
                 UpdatedAt = GETUTCDATE()
             WHERE Id = @Id
             """;
