@@ -144,14 +144,14 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Bottom: developer tools shortcut */}
+      {/* Bottom: developer shortcuts */}
       <div className="px-3 pb-4 border-t border-sidebar-border pt-3 space-y-1">
         <button
           onClick={() => navigate('/dev')}
           className="flex items-center gap-2 w-full rounded-lg px-3 py-2 text-xs text-sidebar-heading hover:text-white hover:bg-sidebar-hover transition-colors"
         >
           <Code2 className="w-3.5 h-3.5" />
-          Developer Tools
+          Package Manager
         </button>
         <button
           onClick={() => navigate('/dev/workspace')}
