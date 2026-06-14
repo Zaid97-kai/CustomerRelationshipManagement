@@ -1,6 +1,10 @@
 using System.Data;
 using System.Text.Json;
 using CustomerRelationshipManagement.Api.Models.Packages;
+using CustomerRelationshipManagement.Api.Models.Workspace;
+using CustomerRelationshipManagement.Core.Entities;
+using CustomerRelationshipManagement.Core.Interfaces;
+using CustomerRelationshipManagement.MetaORM.Migrators;
 using Dapper;
 
 namespace CustomerRelationshipManagement.Api.Services
@@ -10,9 +14,15 @@ namespace CustomerRelationshipManagement.Api.Services
         private readonly IDbConnection _db;
         private readonly string _packagesDir;
         private readonly ILogger<PackageService> _logger;
+        private readonly IEntityMetadataRepository _metaRepo;
+        private readonly ISchemaMigrator _migrator;
+        private readonly IPageSchemaService _pageSchemas;
+        private readonly IWorkspaceService _workspace;
 
         private const string PKG_TABLE = "__Packages";
         private const string EL_TABLE = "__PackageElements";
+        private const string FORMAT_VERSION = "2.0";
+        private const string SUPPORTED_MAJOR = "2";
 
         private static readonly JsonSerializerOptions _json = new()
         {
@@ -21,14 +31,29 @@ namespace CustomerRelationshipManagement.Api.Services
             PropertyNameCaseInsensitive = true,
         };
 
+        private static readonly JsonSerializerOptions _camel = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            WriteIndented = false,
+            PropertyNameCaseInsensitive = true,
+        };
+
         public PackageService(
             IDbConnection db,
             IConfiguration configuration,
             IWebHostEnvironment env,
-            ILogger<PackageService> logger)
+            ILogger<PackageService> logger,
+            IEntityMetadataRepository metaRepo,
+            ISchemaMigrator migrator,
+            IPageSchemaService pageSchemas,
+            IWorkspaceService workspace)
         {
             _db = db;
             _logger = logger;
+            _metaRepo = metaRepo;
+            _migrator = migrator;
+            _pageSchemas = pageSchemas;
+            _workspace = workspace;
 
             var configProjectPath = configuration["Configuration:ProjectPath"];
             var configRoot = string.IsNullOrWhiteSpace(configProjectPath)
@@ -106,9 +131,7 @@ namespace CustomerRelationshipManagement.Api.Services
                     .ToDictionary(g => g.Key, g => g.Select(r => MapElement((object)r)).ToList());
 
                 foreach (var pkg in packages)
-                {
                     pkg.Elements = elementsByPackage.TryGetValue(pkg.Id, out var els) ? els : new();
-                }
             }
 
             return packages;
@@ -164,7 +187,6 @@ namespace CustomerRelationshipManagement.Api.Services
                 "VALUES (@id, @name, @description, @version, @author, 'active', @filePath, @now, @now)",
                 new { id, name = request.Name, description = request.Description, version = "1.0.0", author = request.Author ?? "Developer", filePath = folderPath, now });
 
-            _logger.LogInformation("Package {Name} created at {Path}", request.Name, folderPath);
             return (await GetAsync(id.ToString()))!;
         }
 
@@ -187,7 +209,6 @@ namespace CustomerRelationshipManagement.Api.Services
             await _db.ExecuteAsync(
                 $"UPDATE [dbo].[{PKG_TABLE}] SET {string.Join(", ", sets)} WHERE Id = @id", p);
 
-            // Sync manifest
             if (pkg.FilePath != null && Directory.Exists(pkg.FilePath))
             {
                 var manifest = ReadManifest(pkg.FilePath);
@@ -217,7 +238,6 @@ namespace CustomerRelationshipManagement.Api.Services
             if (pkg.FilePath != null && Directory.Exists(pkg.FilePath))
                 Directory.Delete(pkg.FilePath, recursive: true);
 
-            _logger.LogInformation("Package {Id} deleted", id);
             return true;
         }
 
@@ -261,55 +281,407 @@ namespace CustomerRelationshipManagement.Api.Services
             return (await GetAsync(id))!;
         }
 
-        // ── Export / Import ───────────────────────────────────────────────────
+        // ── Export ────────────────────────────────────────────────────────────
 
-        public async Task<PackageExportBundle> ExportAsync(string id)
+        public async Task<ExportResult> ExportAsync(string id)
         {
             var pkg = await GetAsync(id) ?? throw new KeyNotFoundException($"Package {id} not found");
 
-            var manifest = pkg.FilePath != null ? ReadManifest(pkg.FilePath) : null;
-            manifest ??= new PackageManifest
+            var bundle = new PackageExportBundle
             {
-                Id = pkg.Id, Name = pkg.Name, Description = pkg.Description,
-                Version = pkg.Version, Author = pkg.Author,
-                CreatedAt = pkg.CreatedAt, UpdatedAt = pkg.UpdatedAt,
-                Elements = pkg.Elements.Select(e => new ManifestElementRef { ElementId = e.ElementId, ElementType = e.ElementType, ElementName = e.ElementName }).ToList(),
-                Dependencies = pkg.Dependencies,
-            };
-
-            _logger.LogInformation("Package {Id} exported", id);
-            return new PackageExportBundle { Manifest = manifest };
-        }
-
-        public async Task<PackageDto> ImportAsync(PackageExportBundle bundle)
-        {
-            // Check if already exists
-            var existing = await _db.QueryFirstOrDefaultAsync(
-                $"SELECT Id FROM [dbo].[{PKG_TABLE}] WHERE Id = @id",
-                new { id = Guid.Parse(bundle.Manifest.Id) });
-
-            if (existing != null)
-                await DeleteAsync(bundle.Manifest.Id);
-
-            var request = new CreatePackageRequest
-            {
-                Name = bundle.Manifest.Name,
-                Description = bundle.Manifest.Description,
-                Author = bundle.Manifest.Author,
-            };
-            var pkg = await CreateAsync(request);
-
-            foreach (var el in bundle.Manifest.Elements)
-            {
-                await AddElementAsync(pkg.Id, new AddElementRequest
+                FormatVersion = FORMAT_VERSION,
+                Manifest = new PackageManifest
                 {
-                    ElementId = el.ElementId,
+                    Id = pkg.Id,
+                    Name = pkg.Name,
+                    Description = pkg.Description,
+                    Version = pkg.Version,
+                    Author = pkg.Author,
+                    CreatedAt = pkg.CreatedAt,
+                    UpdatedAt = pkg.UpdatedAt,
+                    Elements = new(),
+                    Dependencies = pkg.Dependencies,
+                },
+                ElementData = new(),
+            };
+
+            var warnings = new List<ExportWarning>();
+
+            foreach (var el in pkg.Elements)
+            {
+                var key = $"{el.ElementType}:{el.ElementName}";
+                var data = await ResolveElementDataAsync(el.ElementType, el.ElementId, el.ElementName);
+
+                if (data == null)
+                {
+                    warnings.Add(new ExportWarning
+                    {
+                        ElementType = el.ElementType,
+                        ElementName = el.ElementName,
+                        Reason = "Element not found in this environment",
+                    });
+                    continue;
+                }
+
+                bundle.Manifest.Elements.Add(new ManifestElementRef
+                {
                     ElementType = el.ElementType,
                     ElementName = el.ElementName,
                 });
+                bundle.ElementData[key] = JsonSerializer.SerializeToElement(data, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                    PropertyNameCaseInsensitive = true,
+                });
             }
 
-            return (await GetAsync(pkg.Id))!;
+            _logger.LogInformation("Package {Id} exported ({Elements} elements, {Warnings} warnings)", id, bundle.ElementData.Count, warnings.Count);
+            return new ExportResult { Bundle = bundle, Warnings = warnings };
+        }
+
+        // ── Import Preview ────────────────────────────────────────────────────
+
+        public async Task<ImportPreviewResult> PreviewImportAsync(PackageExportBundle bundle)
+        {
+            ValidateBundle(bundle);
+
+            var result = new ImportPreviewResult
+            {
+                PackageName = bundle.Manifest.Name,
+                PackageVersion = bundle.Manifest.Version,
+                FormatVersionCompatible = true,
+            };
+
+            foreach (var el in bundle.Manifest.Elements)
+            {
+                var key = $"{el.ElementType}:{el.ElementName}";
+                var preview = new ImportPreviewElement
+                {
+                    ElementType = el.ElementType,
+                    ElementName = el.ElementName,
+                };
+
+                if (!bundle.ElementData.TryGetValue(key, out var incoming) || incoming == null)
+                {
+                    preview.Status = "missing_source";
+                    result.Elements.Add(preview);
+                    continue;
+                }
+
+                preview.Incoming = incoming;
+
+                var existing = await ResolveElementDataAsync(el.ElementType, null, el.ElementName);
+                if (existing == null)
+                {
+                    preview.Status = "new";
+                }
+                else
+                {
+                    var existingJson = JsonSerializer.Serialize(existing, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                    var incomingJson = incoming.Value.GetRawText();
+
+                    if (NormalizeJson(existingJson) == NormalizeJson(incomingJson))
+                    {
+                        preview.Status = "identical";
+                    }
+                    else
+                    {
+                        preview.Status = "conflict";
+                        preview.Existing = JsonSerializer.SerializeToElement(existing, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                    }
+                }
+
+                result.Elements.Add(preview);
+            }
+
+            // Check dependencies
+            foreach (var dep in bundle.Manifest.Dependencies)
+            {
+                var installed = await _db.ExecuteScalarAsync<int>(
+                    $"SELECT COUNT(1) FROM [dbo].[{PKG_TABLE}] WHERE Name = @name AND Status = 'active'",
+                    new { name = dep }) > 0;
+                result.DependencyWarnings.Add(new DependencyWarning { PackageName = dep, Installed = installed });
+            }
+
+            return result;
+        }
+
+        // ── Import Apply ──────────────────────────────────────────────────────
+
+        public async Task<ImportResult> ApplyImportAsync(PackageExportBundle bundle, Dictionary<string, string> resolutions)
+        {
+            ValidateBundle(bundle);
+
+            var summary = new ImportSummary();
+            var outcomes = new List<ImportElementOutcome>();
+            var errors = new List<string>();
+
+            // Write in dependency order: entities → page schemas → workspace
+            var ordered = bundle.Manifest.Elements
+                .OrderBy(e => e.ElementType switch { "entity" => 0, "page_schema" => 1, "workspace" => 2, _ => 3 })
+                .ToList();
+
+            foreach (var el in ordered)
+            {
+                var key = $"{el.ElementType}:{el.ElementName}";
+                var outcome = new ImportElementOutcome { ElementType = el.ElementType, ElementName = el.ElementName };
+
+                if (!bundle.ElementData.TryGetValue(key, out var incoming) || incoming == null)
+                {
+                    outcome.Outcome = "skipped";
+                    summary.Skipped++;
+                    outcomes.Add(outcome);
+                    continue;
+                }
+
+                var existing = await ResolveElementDataAsync(el.ElementType, null, el.ElementName);
+                bool isNew = existing == null;
+                bool isConflict = !isNew;
+
+                if (isConflict)
+                {
+                    var resolution = resolutions.TryGetValue(key, out var r) ? r : "skip";
+                    if (resolution == "skip")
+                    {
+                        outcome.Outcome = "skipped";
+                        summary.Skipped++;
+                        outcomes.Add(outcome);
+                        continue;
+                    }
+                }
+
+                try
+                {
+                    await WriteElementAsync(el.ElementType, el.ElementName, incoming.Value, isNew);
+                    outcome.Outcome = isNew ? "created" : "updated";
+                    if (isNew) summary.Created++; else summary.Updated++;
+                }
+                catch (Exception ex)
+                {
+                    outcome.Outcome = "failed";
+                    summary.Failed++;
+                    errors.Add($"{key}: {ex.Message}");
+                    _logger.LogError(ex, "Failed to import element {Key}", key);
+                }
+
+                outcomes.Add(outcome);
+            }
+
+            // Register package in DB
+            var existingPkg = await _db.QueryFirstOrDefaultAsync(
+                $"SELECT Id FROM [dbo].[{PKG_TABLE}] WHERE Name = @name", new { name = bundle.Manifest.Name });
+
+            string pkgId;
+            if (existingPkg != null)
+            {
+                pkgId = existingPkg.Id.ToString();
+                await _db.ExecuteAsync(
+                    $"UPDATE [dbo].[{PKG_TABLE}] SET Version = @version, Description = @desc, Author = @author, Status = 'active', UpdatedAt = @now WHERE Id = @id",
+                    new { id = Guid.Parse(pkgId), version = bundle.Manifest.Version, desc = bundle.Manifest.Description, author = bundle.Manifest.Author, now = DateTime.UtcNow });
+                await _db.ExecuteAsync($"DELETE FROM [dbo].[{EL_TABLE}] WHERE PackageId = @id", new { id = Guid.Parse(pkgId) });
+            }
+            else
+            {
+                pkgId = bundle.Manifest.Id;
+                if (!Guid.TryParse(pkgId, out _)) pkgId = Guid.NewGuid().ToString();
+
+                await _db.ExecuteAsync(
+                    $"INSERT INTO [dbo].[{PKG_TABLE}] (Id, Name, Description, Version, Author, Status, FilePath, CreatedAt, UpdatedAt) " +
+                    "VALUES (@id, @name, @desc, @version, @author, 'active', NULL, @now, @now)",
+                    new { id = Guid.Parse(pkgId), name = bundle.Manifest.Name, desc = bundle.Manifest.Description, version = bundle.Manifest.Version, author = bundle.Manifest.Author, now = DateTime.UtcNow });
+            }
+
+            foreach (var el in bundle.Manifest.Elements)
+            {
+                var elOutcome = outcomes.FirstOrDefault(o => o.ElementType == el.ElementType && o.ElementName == el.ElementName);
+                if (elOutcome?.Outcome == "failed" || elOutcome?.Outcome == "skipped") continue;
+
+                await _db.ExecuteAsync(
+                    $"IF NOT EXISTS (SELECT 1 FROM [dbo].[{EL_TABLE}] WHERE PackageId = @pkgId AND ElementId = @elId) " +
+                    $"INSERT INTO [dbo].[{EL_TABLE}] (PackageId, ElementId, ElementType, ElementName, AddedAt) VALUES (@pkgId, @elId, @elType, @elName, @now)",
+                    new { pkgId = Guid.Parse(pkgId), elId = $"{el.ElementType}:{el.ElementName}", elType = el.ElementType, elName = el.ElementName, now = DateTime.UtcNow });
+            }
+
+            // Dependency warnings
+            var depWarnings = new List<DependencyWarning>();
+            foreach (var dep in bundle.Manifest.Dependencies)
+            {
+                var installed = await _db.ExecuteScalarAsync<int>(
+                    $"SELECT COUNT(1) FROM [dbo].[{PKG_TABLE}] WHERE Name = @name AND Status = 'active'", new { name = dep }) > 0;
+                depWarnings.Add(new DependencyWarning { PackageName = dep, Installed = installed });
+            }
+
+            return new ImportResult
+            {
+                PackageId = pkgId,
+                PackageName = bundle.Manifest.Name,
+                PackageVersion = bundle.Manifest.Version,
+                Summary = summary,
+                Elements = outcomes,
+                Errors = errors,
+                DependencyWarnings = depWarnings,
+            };
+        }
+
+        // ── Element resolvers (T004) ──────────────────────────────────────────
+
+        private async Task<object?> ResolveElementDataAsync(string elementType, string? elementId, string elementName)
+        {
+            return elementType switch
+            {
+                "entity" => await GetEntityDataAsync(elementName),
+                "page_schema" => GetPageSchemaData(elementId, elementName),
+                "workspace" => GetWorkspaceSectionData(elementName),
+                _ => null,
+            };
+        }
+
+        private async Task<object?> GetEntityDataAsync(string entityName)
+        {
+            try { return await _metaRepo.GetByNameAsync(entityName); }
+            catch { return null; }
+        }
+
+        private object? GetPageSchemaData(string? elementId, string elementName)
+        {
+            if (elementId != null)
+            {
+                var byId = _pageSchemas.Get(elementId);
+                if (byId != null) return byId;
+            }
+            // Fall back to logical name match
+            var meta = _pageSchemas.List().FirstOrDefault(s =>
+                string.Equals(s.Name, elementName, StringComparison.OrdinalIgnoreCase));
+            return meta != null ? _pageSchemas.Get(meta.Id) : null;
+        }
+
+        private object? GetWorkspaceSectionData(string sectionLabel)
+        {
+            var workspace = _workspace.Get();
+            return workspace.Sections.FirstOrDefault(s =>
+                string.Equals(s.Label, sectionLabel, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // ── Element writers ───────────────────────────────────────────────────
+
+        private async Task WriteElementAsync(string elementType, string elementName, JsonElement data, bool isNew)
+        {
+            switch (elementType)
+            {
+                case "entity":
+                    await WriteEntityAsync(elementName, data, isNew);
+                    break;
+                case "page_schema":
+                    WritePageSchema(elementName, data, isNew);
+                    break;
+                case "workspace":
+                    WriteWorkspaceSection(elementName, data, isNew);
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unknown element type: {elementType}");
+            }
+        }
+
+        private async Task WriteEntityAsync(string entityName, JsonElement data, bool isNew)
+        {
+            var entity = JsonSerializer.Deserialize<MetaEntity>(data.GetRawText(), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            }) ?? throw new InvalidOperationException($"Failed to deserialize entity '{entityName}'");
+
+            entity.Name = entityName;
+            if (string.IsNullOrWhiteSpace(entity.TableName))
+                entity.TableName = $"__{entityName}";
+
+            if (isNew)
+            {
+                entity.Id = Guid.NewGuid();
+                foreach (var f in entity.Fields) { f.Id = Guid.NewGuid(); f.EntityId = entity.Id; }
+                await _metaRepo.CreateAsync(entity);
+                await _migrator.CreateTableAsync(entity);
+            }
+            else
+            {
+                var existing = await _metaRepo.GetByNameAsync(entityName);
+                entity.Id = existing.Id;
+                foreach (var f in entity.Fields) { f.EntityId = entity.Id; }
+                await _metaRepo.UpdateAsync(entity);
+                await _migrator.MigrateAsync(existing, entity);
+            }
+        }
+
+        private void WritePageSchema(string schemaName, JsonElement data, bool isNew)
+        {
+            var schema = JsonSerializer.Deserialize<Api.Models.PageSchema.PageSchemaDto>(data.GetRawText(), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            }) ?? throw new InvalidOperationException($"Failed to deserialize page schema '{schemaName}'");
+
+            schema.Name = schemaName;
+
+            if (isNew)
+            {
+                schema.Id = string.Empty;
+                _pageSchemas.Create(schema);
+            }
+            else
+            {
+                var existing = _pageSchemas.List().FirstOrDefault(s =>
+                    string.Equals(s.Name, schemaName, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                    _pageSchemas.Update(existing.Id, schema);
+                else
+                    _pageSchemas.Create(schema);
+            }
+        }
+
+        private void WriteWorkspaceSection(string sectionLabel, JsonElement data, bool isNew)
+        {
+            var section = JsonSerializer.Deserialize<WorkspaceSectionDto>(data.GetRawText(), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            }) ?? throw new InvalidOperationException($"Failed to deserialize workspace section '{sectionLabel}'");
+
+            section.Label = sectionLabel;
+
+            var workspace = _workspace.Get();
+            if (isNew)
+            {
+                section.Id = Guid.NewGuid().ToString();
+                section.Order = workspace.Sections.Count;
+                workspace.Sections.Add(section);
+            }
+            else
+            {
+                var idx = workspace.Sections.FindIndex(s =>
+                    string.Equals(s.Label, sectionLabel, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    section.Id = workspace.Sections[idx].Id;
+                    section.Order = workspace.Sections[idx].Order;
+                    workspace.Sections[idx] = section;
+                }
+                else
+                {
+                    section.Id = Guid.NewGuid().ToString();
+                    section.Order = workspace.Sections.Count;
+                    workspace.Sections.Add(section);
+                }
+            }
+            _workspace.Save(workspace);
+        }
+
+        // ── Validation ────────────────────────────────────────────────────────
+
+        private static void ValidateBundle(PackageExportBundle bundle)
+        {
+            if (bundle.Manifest == null)
+                throw new InvalidOperationException("Bundle manifest is missing.");
+
+            var major = bundle.FormatVersion?.Split('.').FirstOrDefault();
+            if (major != SUPPORTED_MAJOR)
+                throw new InvalidOperationException(
+                    $"Bundle format version '{bundle.FormatVersion}' is not compatible. Supported major version: {SUPPORTED_MAJOR}.");
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
@@ -319,7 +691,6 @@ namespace CustomerRelationshipManagement.Api.Services
             var pkg = await GetAsync(id);
             if (pkg == null) return;
 
-            // Bump patch version
             var parts = pkg.Version.Split('.');
             if (parts.Length == 3 && int.TryParse(parts[2], out var patch))
             {
@@ -339,12 +710,21 @@ namespace CustomerRelationshipManagement.Api.Services
                 manifest.UpdatedAt = DateTime.UtcNow;
                 manifest.Elements = pkg.Elements.Select(e => new ManifestElementRef
                 {
-                    ElementId = e.ElementId,
                     ElementType = e.ElementType,
                     ElementName = e.ElementName,
                 }).ToList();
                 WriteManifest(pkg.FilePath, manifest);
             }
+        }
+
+        private static string NormalizeJson(string json)
+        {
+            try
+            {
+                var doc = JsonDocument.Parse(json);
+                return JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = false });
+            }
+            catch { return json; }
         }
 
         private static PackageDto MapRow(dynamic r) => new()

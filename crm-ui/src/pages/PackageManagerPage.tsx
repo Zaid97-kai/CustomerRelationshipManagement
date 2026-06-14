@@ -8,10 +8,12 @@ import {
   Wrench,
 } from 'lucide-react';
 import { packagesApi, downloadExport, importFromFile } from '../api/packages';
-import type { Package as Pkg, PackageStatus, ElementType } from '../types/package';
+import type { Package as Pkg, PackageStatus, ElementType, ImportPreviewResult, ImportResult, PackageExportBundle } from '../types/package';
 import { ELEMENT_TYPE_LABEL, ELEMENT_TYPE_COLOR } from '../types/package';
 import CreatePackageModal from '../components/Packages/CreatePackageModal';
 import AddElementModal from '../components/Packages/AddElementModal';
+import ImportPreviewModal from '../components/Packages/ImportPreviewModal';
+import ImportResultModal from '../components/Packages/ImportResultModal';
 import EntitySidebar from '../components/DevTool/EntitySidebar';
 import EntityDetail from '../components/DevTool/EntityDetail';
 import { metaApi } from '../api/meta';
@@ -242,6 +244,8 @@ function PackagesTab() {
   const [showCreate, setShowCreate] = useState(false);
   const [showAddElement, setShowAddElement] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<{ result: ImportPreviewResult; bundle: PackageExportBundle } | null>(null);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
   const importRef = useRef<HTMLInputElement>(null);
   const selected = packages.find(p => p.id === selectedId) ?? null;
@@ -286,24 +290,22 @@ function PackagesTab() {
   }
 
   async function handleExport(pkg: Pkg) {
-    const bundle = await packagesApi.exportBundle(pkg.id);
-    downloadExport(pkg, bundle);
+    const result = await packagesApi.exportBundle(pkg.id);
+    downloadExport(pkg, result);
     flash('Exported');
   }
 
-  async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
     try {
       const bundle = await importFromFile(file);
-      const imported = await packagesApi.importBundle(bundle);
-      setPackages(prev => [imported, ...prev.filter(p => p.id !== imported.id)]);
-      setSelectedId(imported.id);
-      flash(`Imported: ${imported.name}`);
+      const preview = await packagesApi.previewImport(bundle);
+      setImportPreview({ result: preview, bundle });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Import failed');
+      alert(err instanceof Error ? err.message : 'Failed to read or preview package');
     }
-    e.target.value = '';
   }
 
   function openInEditor(elementType: string, elementName: string) {
@@ -408,7 +410,7 @@ function PackagesTab() {
               <CheckCircle2 className="w-3.5 h-3.5" /> {actionMsg}
             </div>
           )}
-          <input ref={importRef} type="file" accept=".pkg,.json" className="hidden" onChange={handleImport} />
+          <input ref={importRef} type="file" accept=".pkg,.json" className="hidden" onChange={handleFileSelect} />
           <div className="flex gap-2">
             <button onClick={() => importRef.current?.click()} className="btn-secondary text-xs gap-1.5 flex-1">
               <Upload className="w-3.5 h-3.5" /> Import
@@ -576,6 +578,20 @@ function PackagesTab() {
           pkg={selected}
           onUpdated={updated => setPackages(prev => prev.map(p => p.id === updated.id ? updated : p))}
           onClose={() => setShowAddElement(false)}
+        />
+      )}
+      {importPreview && (
+        <ImportPreviewModal
+          previewResult={importPreview.result}
+          bundle={importPreview.bundle}
+          onApplied={result => { setImportPreview(null); setImportResult(result); }}
+          onClose={() => setImportPreview(null)}
+        />
+      )}
+      {importResult && (
+        <ImportResultModal
+          result={importResult}
+          onClose={() => { setImportResult(null); load(); }}
         />
       )}
     </div>

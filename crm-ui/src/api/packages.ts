@@ -1,7 +1,8 @@
 import axios from 'axios';
 import type {
   Package, CreatePackageRequest, UpdatePackageRequest,
-  AddElementRequest, PackageExportBundle,
+  AddElementRequest, PackageExportBundle, ExportResult,
+  ImportPreviewResult, ImportResult,
 } from '../types/package';
 
 const http = axios.create({ baseURL: '/api' });
@@ -34,15 +35,27 @@ export const packagesApi = {
   removeElement(id: string, elementId: string): Promise<Package> {
     return http.delete(`/packages/${id}/elements/${elementId}`).then(r => r.data);
   },
-  exportBundle(id: string): Promise<PackageExportBundle> {
-    return http.get(`/packages/${id}/export`).then(r => r.data);
+
+  /** Export — returns bundle directly (200) or {bundle, warnings} (207). */
+  async exportBundle(id: string): Promise<ExportResult> {
+    const res = await http.get(`/packages/${id}/export`, { validateStatus: s => s === 200 || s === 207 });
+    if (res.status === 207) return res.data as ExportResult;
+    return { bundle: res.data as PackageExportBundle, warnings: [] };
   },
-  importBundle(bundle: PackageExportBundle): Promise<Package> {
-    return http.post('/packages/import', bundle).then(r => r.data);
+
+  /** Preview import — classify elements, no writes. */
+  previewImport(bundle: PackageExportBundle): Promise<ImportPreviewResult> {
+    return http.post('/packages/import/preview', bundle).then(r => r.data);
+  },
+
+  /** Apply import with resolved conflicts. */
+  applyImport(bundle: PackageExportBundle, resolutions: Record<string, 'overwrite' | 'skip'>): Promise<ImportResult> {
+    return http.post('/packages/import/apply', { bundle, resolutions }).then(r => r.data);
   },
 };
 
-export function downloadExport(pkg: Package, bundle: PackageExportBundle) {
+export function downloadExport(pkg: Package, result: ExportResult) {
+  const bundle = result.bundle;
   const json = JSON.stringify(bundle, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);

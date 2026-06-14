@@ -71,25 +71,45 @@ namespace CustomerRelationshipManagement.Api.Controllers
             catch (KeyNotFoundException) { return NotFound(new { message = $"Package '{id}' not found." }); }
         }
 
+        /// <summary>
+        /// Export a complete, self-contained package bundle.
+        /// Returns 200 if all elements resolved, 207 if some elements were missing from this environment.
+        /// </summary>
         [HttpGet("{id}/export")]
-        public async Task<ActionResult<PackageExportBundle>> Export(string id)
+        public async Task<IActionResult> Export(string id)
         {
             try
             {
-                var bundle = await _svc.ExportAsync(id);
-                return File(
-                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(bundle),
-                    "application/json",
-                    $"{bundle.Manifest.Name.Replace(' ', '_')}.pkg");
+                var result = await _svc.ExportAsync(id);
+                if (result.Warnings.Count == 0)
+                    return Ok(result.Bundle);
+
+                Response.StatusCode = 207;
+                return new ObjectResult(new { bundle = result.Bundle, warnings = result.Warnings });
             }
             catch (KeyNotFoundException) { return NotFound(new { message = $"Package '{id}' not found." }); }
         }
 
-        [HttpPost("import")]
-        public async Task<ActionResult<PackageDto>> Import([FromBody] PackageExportBundle bundle)
+        /// <summary>
+        /// Preview an import: classify each element as new/identical/conflict/missing_source.
+        /// No writes occur. Returns 400 if the bundle format version is incompatible.
+        /// </summary>
+        [HttpPost("import/preview")]
+        public async Task<ActionResult<ImportPreviewResult>> PreviewImport([FromBody] PackageExportBundle bundle)
         {
-            var pkg = await _svc.ImportAsync(bundle);
-            return CreatedAtAction(nameof(Get), new { id = pkg.Id }, pkg);
+            try { return Ok(await _svc.PreviewImportAsync(bundle)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        /// <summary>
+        /// Apply an import after the developer has resolved conflicts.
+        /// Returns 200 with ImportResult even on partial failure (check summary.failed).
+        /// </summary>
+        [HttpPost("import/apply")]
+        public async Task<ActionResult<ImportResult>> ApplyImport([FromBody] ImportApplyRequest request)
+        {
+            try { return Ok(await _svc.ApplyImportAsync(request.Bundle, request.Resolutions)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
         }
     }
 }
