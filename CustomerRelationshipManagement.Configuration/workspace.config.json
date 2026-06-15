@@ -1,14 +1,63 @@
 {
   "id": "default",
   "name": "Default Workspace",
-  "updatedAt": "2026-06-14T15:45:16.3216297Z",
+  "updatedAt": "2026-06-15T19:28:24.218544Z",
   "sections": [
     {
       "id": "79dd95e3-3c88-4cec-85e7-7e9165e673c9",
       "label": "Constructor",
       "icon": "Users",
       "order": 0,
-      "items": []
+      "items": [
+        {
+          "id": "5b00821f-9a85-4f9b-ab51-a44e10fac155",
+          "label": "Account",
+          "entityName": "Account",
+          "order": 0
+        },
+        {
+          "id": "e07a1025-c94b-4e6f-bf61-b791f1b2589a",
+          "label": "Car",
+          "entityName": "Car",
+          "order": 1
+        },
+        {
+          "id": "77945752-585d-402a-b424-1ca8fec062bd",
+          "label": "Departments",
+          "entityName": "Department",
+          "order": 2
+        },
+        {
+          "id": "ddb16ad9-1722-40b7-961b-ab0a48227ec2",
+          "label": "Employees",
+          "entityName": "Employee",
+          "order": 3
+        },
+        {
+          "id": "98074978-135b-4b8b-9822-05edb9309df5",
+          "label": "Customer",
+          "entityName": "Customer",
+          "order": 4
+        },
+        {
+          "id": "380f0b58-f363-4b1b-9518-fc6f47a459aa",
+          "label": "Test Entity 2",
+          "entityName": "TestEntity2",
+          "order": 5
+        },
+        {
+          "id": "6be557db-4787-4f19-9133-506ce12dafdc",
+          "label": "Supplier Updated",
+          "entityName": "Supplier",
+          "order": 6
+        },
+        {
+          "id": "b48b5b95-b1a2-4d0d-8473-f33750f28baa",
+          "label": "TestCodeGen",
+          "entityName": "TestCodeGen",
+          "order": 7
+        }
+      ]
     }
   ]
 }

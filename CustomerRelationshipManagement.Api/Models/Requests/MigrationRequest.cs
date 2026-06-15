@@ -26,7 +26,7 @@ namespace CustomerRelationshipManagement.Api.Models.Requests
         public string? Description { get; set; }
         public bool EnableSoftDelete { get; set; }
         public bool EnableAudit { get; set; }
-        public string DisplayValueFieldName { get; set; }
+        public string? DisplayValueFieldName { get; set; }
         public List<UpdateFieldRequest>? Fields { get; set; }
     }
 

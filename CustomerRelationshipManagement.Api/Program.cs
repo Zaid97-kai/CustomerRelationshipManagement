@@ -3,13 +3,13 @@ using CustomerRelationshipManagement.Api.Services;
 using CustomerRelationshipManagement.Api.Models.Workspace;
 using CustomerRelationshipManagement.CodeGenerator.Extensions;
 using CustomerRelationshipManagement.MetaORM.Extensions;
-using CustomerRelationshipManagement.MetaORM.Connection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi.Models;
-using Microsoft.Data.SqlClient;
-using System.Data;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Configuration
+    .AddJsonFile("appsettings.Connections.json", optional: true, reloadOnChange: false);
 
 builder.Services.AddControllers()
     .AddJsonOptions(o =>
@@ -27,21 +27,10 @@ builder.Services.AddSwaggerGen(c =>
         Contact = new OpenApiContact { Name = "CRM Team", Email = "support@crm.com" }
     });
     c.AddServer(new OpenApiServer { Url = "/", Description = "Main server" });
-
 });
 
-// Single shared IDbConnection for metadata + data (same DB instance is fine for dev)
-var connectionString = builder.Configuration["Database:MetadataConnectionString"]
-    ?? builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("Database:MetadataConnectionString is required");
-
-builder.Services.AddScoped<IDbConnection>(_ =>
-{
-    var conn = new SqlConnection(connectionString);
-    conn.Open();
-    return conn;
-});
-
+// AddMetaORM reads Database:DatabaseType ("SqlServer" or "PostgreSql") and
+// registers IDbDialect, IDbConnection, repositories, migrators and builders.
 builder.Services.AddMetaORM(builder.Configuration);
 builder.Services.AddCodeGenerator();
 builder.Services.AddSingleton<IPageSchemaService, PageSchemaService>();
@@ -71,7 +60,6 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-// Ensure package DB tables exist on startup
 using (var scope = app.Services.CreateScope())
 {
     var pkgSvc = scope.ServiceProvider.GetRequiredService<IPackageService>();

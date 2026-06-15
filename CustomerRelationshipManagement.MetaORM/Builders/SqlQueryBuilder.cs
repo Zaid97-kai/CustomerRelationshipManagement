@@ -1,4 +1,4 @@
-﻿using CustomerRelationshipManagement.Core.Entities;
+using CustomerRelationshipManagement.Core.Entities;
 using CustomerRelationshipManagement.Core.Enums;
 using CustomerRelationshipManagement.Core.Interfaces;
 using System.Text;
@@ -6,90 +6,81 @@ using System.Text;
 namespace CustomerRelationshipManagement.MetaORM.Builders
 {
     /// <summary>
-    /// Реализация построителя SQL запросов для SQL Server
+    /// Dialect-aware DML / DDL query builder.  Injected as Scoped; the underlying
+    /// IDbDialect (SqlServerDialect / PostgreSqlDialect) is a Singleton.
     /// </summary>
     public class SqlQueryBuilder : IDynamicQueryBuilder
     {
-        private readonly string _defaultSchema;
+        private readonly IDbDialect _d;
 
-        public SqlQueryBuilder(string defaultSchema = "dbo")
+        public SqlQueryBuilder(IDbDialect dialect)
         {
-            _defaultSchema = defaultSchema;
+            _d = dialect;
         }
 
-        public string GetSchema() => _defaultSchema;
+        public string GetSchema() => _d.DefaultSchema;
+
+        // ── DDL ──────────────────────────────────────────────────────────────
 
         public string BuildCreateTable(MetaEntity entity)
         {
-            var sb = new StringBuilder();
-            sb.AppendLine($"CREATE TABLE [{_defaultSchema}].[{entity.TableName}] (");
-
-            // Добавляем стандартные поля
-            sb.AppendLine("    [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),");
-
-            // Добавляем пользовательские поля
-            foreach (var field in entity.Fields.Where(f => !f.IsPrimaryKey))
+            var cols = new List<string>
             {
-                sb.AppendLine($"    {BuildColumnDefinition(field)},");
-            }
+                $"{_d.Q("Id")} {_d.GuidType} NOT NULL PRIMARY KEY DEFAULT {_d.NewGuidExpression}"
+            };
 
-            // Добавляем служебные поля
+            foreach (var field in entity.Fields.Where(f => !f.IsPrimaryKey))
+                cols.Add(BuildColumnDefinition(field));
+
             if (entity.EnableSoftDelete)
             {
-                sb.AppendLine("    [IsDeleted] BIT NOT NULL DEFAULT 0,");
-                sb.AppendLine("    [DeletedAt] DATETIME2 NULL,");
+                cols.Add($"{_d.Q("IsDeleted")} {_d.BoolType} NOT NULL DEFAULT {_d.BoolLiteral(false)}");
+                cols.Add($"{_d.Q("DeletedAt")} {_d.DateTimeType} NULL");
             }
 
             if (entity.EnableAudit)
             {
-                sb.AppendLine("    [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),");
-                sb.AppendLine("    [CreatedBy] NVARCHAR(200) NULL,");
-                sb.AppendLine("    [UpdatedAt] DATETIME2 NULL,");
-                sb.AppendLine("    [UpdatedBy] NVARCHAR(200) NULL,");
+                cols.Add($"{_d.Q("CreatedAt")} {_d.DateTimeType} NOT NULL DEFAULT {_d.UtcNowExpression}");
+                cols.Add($"{_d.Q("CreatedBy")} {_d.GetStringType(200)} NULL");
+                cols.Add($"{_d.Q("UpdatedAt")} {_d.DateTimeType} NULL");
+                cols.Add($"{_d.Q("UpdatedBy")} {_d.GetStringType(200)} NULL");
             }
 
-            // Убираем последнюю запятую
-            var result = sb.ToString().TrimEnd(',', '\r', '\n');
-            result += "\n);";
-
-            return result;
+            return _d.BuildCreateTableIfNotExists(entity.TableName, cols);
         }
 
-        public string BuildAddColumn(MetaEntity entity, MetaField field)
-        {
-            return $"ALTER TABLE [{_defaultSchema}].[{entity.TableName}] ADD {BuildColumnDefinition(field)};";
-        }
+        public string BuildAddColumn(MetaEntity entity, MetaField field) =>
+            $"ALTER TABLE {_d.T(entity.TableName)} ADD {BuildColumnDefinition(field)};";
 
-        public string BuildDropColumn(string tableName, string columnName)
-        {
-            return $"ALTER TABLE [{_defaultSchema}].[{tableName}] DROP COLUMN [{columnName}];";
-        }
+        public string BuildDropColumn(string tableName, string columnName) =>
+            _d.BuildDropColumnIfExists(tableName, columnName);
 
         public string BuildAlterColumn(MetaEntity entity, MetaField oldField, MetaField newField)
         {
             var statements = new List<string>();
 
-            // Если изменилось имя колонки
             if (oldField.ColumnName != newField.ColumnName)
-            {
-                statements.Add(
-                    $"EXEC sp_rename '[{_defaultSchema}].[{entity.TableName}].[{oldField.ColumnName}]', '{newField.ColumnName}', 'COLUMN';"
-                );
-            }
+                statements.Add(_d.BuildRenameColumn(entity.TableName, oldField.ColumnName, newField.ColumnName));
 
-            // Если изменился тип или nullable
             if (oldField.Type != newField.Type || oldField.IsNullable != newField.IsNullable)
-            {
-                var columnDef = BuildColumnDefinition(newField);
-                statements.Add(
-                    $"ALTER TABLE [{_defaultSchema}].[{entity.TableName}] ALTER COLUMN {columnDef};"
-                );
-            }
+                statements.Add($"ALTER TABLE {_d.T(entity.TableName)} ALTER COLUMN {BuildColumnDefinition(newField)};");
 
             return string.Join("\n", statements);
         }
 
-        public (string Sql, object Parameters) BuildSelect(string tableName,
+        public string BuildCreateIndex(MetaIndex index, string tableName)
+        {
+            var cols = index.FieldNames.Select(f => _d.Q(f));
+            return _d.BuildCreateIndex(tableName, index.Name, cols, index.Type == IndexType.Unique, index.FilterCondition);
+        }
+
+        public string BuildDropIndex(string indexName, string tableName) =>
+            _d.BuildDropIndex(tableName, indexName);
+
+        // ── DML ──────────────────────────────────────────────────────────────
+
+        public (string Sql, object Parameters) BuildSelect(
+            string tableName,
             List<string> columns = null,
             Dictionary<string, object> filters = null,
             string orderBy = null,
@@ -102,47 +93,39 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
 
             var selectColumns = columns == null || !columns.Any()
                 ? "*"
-                : string.Join(", ", columns.Select(c => $"[{c}]"));
+                : string.Join(", ", columns.Select(_d.Q));
 
-            var sql = new StringBuilder($"SELECT {selectColumns} FROM [{_defaultSchema}].[{tableName}]");
+            var sql = new StringBuilder($"SELECT {selectColumns} FROM {_d.T(tableName)}");
 
             if (filters != null && filters.Any())
             {
                 foreach (var filter in filters)
                 {
                     var paramName = $"@p{parameters.Count}";
-                    conditions.Add($"[{filter.Key}] = {paramName}");
+                    conditions.Add($"{_d.Q(filter.Key)} = {paramName}");
                     parameters[paramName] = filter.Value;
                 }
             }
 
             if (enableSoftDelete)
-            {
-                conditions.Add("[IsDeleted] = 0");
-            }
+                conditions.Add($"{_d.Q("IsDeleted")} = {_d.BoolLiteral(false)}");
 
             if (conditions.Any())
-            {
                 sql.Append(" WHERE " + string.Join(" AND ", conditions));
-            }
-
-            var effectiveOrderBy = !string.IsNullOrEmpty(orderBy) ? orderBy : "(SELECT NULL)";
 
             if (limit.HasValue)
-            {
-                sql.Append($" ORDER BY {effectiveOrderBy}");
-                sql.Append($" OFFSET {offset ?? 0} ROWS FETCH NEXT {limit.Value} ROWS ONLY");
-            }
+                sql.Append(_d.BuildPaginationSuffix(limit.Value, offset ?? 0, orderBy));
             else if (!string.IsNullOrEmpty(orderBy))
-            {
                 sql.Append($" ORDER BY {orderBy}");
-            }
 
             return (sql.ToString(), parameters);
         }
 
-        public (string Sql, object Parameters) BuildInsert(string tableName, Dictionary<string, object> data,
-            bool enableSoftDelete = false, bool enableAudit = true)
+        public (string Sql, object Parameters) BuildInsert(
+            string tableName,
+            Dictionary<string, object> data,
+            bool enableSoftDelete = false,
+            bool enableAudit = true)
         {
             var columns = new List<string>();
             var values = new List<string>();
@@ -150,7 +133,7 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
 
             foreach (var item in data)
             {
-                columns.Add($"[{item.Key}]");
+                columns.Add(item.Key);
                 var paramName = $"@p{parameters.Count}";
                 values.Add(paramName);
                 parameters[paramName] = item.Value;
@@ -158,27 +141,22 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
 
             if (enableSoftDelete && !data.ContainsKey("IsDeleted"))
             {
-                columns.Add("[IsDeleted]");
-                values.Add("0");
+                columns.Add("IsDeleted");
+                values.Add(_d.BoolLiteral(false));
             }
 
             if (enableAudit && !data.ContainsKey("CreatedAt"))
             {
-                columns.Add("[CreatedAt]");
-                values.Add("GETUTCDATE()");
+                columns.Add("CreatedAt");
+                values.Add(_d.UtcNowExpression);
             }
 
-            var sql = $"""
-            INSERT INTO [{_defaultSchema}].[{tableName}]
-            ({string.Join(", ", columns)})
-            OUTPUT INSERTED.[Id]
-            VALUES ({string.Join(", ", values)});
-            """;
-
+            var sql = _d.BuildInsertReturningId(tableName, columns, values);
             return (sql, parameters);
         }
 
-        public (string Sql, object Parameters) BuildUpdate(MetaEntity entity,
+        public (string Sql, object Parameters) BuildUpdate(
+            MetaEntity entity,
             Guid id,
             Dictionary<string, object> data)
         {
@@ -188,19 +166,19 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
             foreach (var item in data)
             {
                 var paramName = $"@p{parameters.Count}";
-                sets.Add($"[{item.Key}] = {paramName}");
+                sets.Add($"{_d.Q(item.Key)} = {paramName}");
                 parameters[paramName] = item.Value;
             }
 
-            if(entity.EnableAudit)
-                sets.Add("[UpdatedAt] = GETUTCDATE()");
+            if (entity.EnableAudit)
+                sets.Add($"{_d.Q("UpdatedAt")} = {_d.UtcNowExpression}");
 
             parameters["@Id"] = id;
 
             var sql = $"""
-            UPDATE [{_defaultSchema}].[{entity.TableName}]
+            UPDATE {_d.T(entity.TableName)}
             SET {string.Join(", ", sets)}
-            WHERE [Id] = @Id
+            WHERE {_d.Q("Id")} = @Id
             """;
 
             return (sql, parameters);
@@ -210,78 +188,24 @@ namespace CustomerRelationshipManagement.MetaORM.Builders
         {
             if (softDelete)
             {
-                // Мягкое удаление
                 var sql = $"""
-                UPDATE [{_defaultSchema}].[{tableName}]
-                SET [IsDeleted] = 1, [DeletedAt] = GETUTCDATE()
-                WHERE [Id] = @Id
+                UPDATE {_d.T(tableName)}
+                SET {_d.Q("IsDeleted")} = {_d.BoolLiteral(true)}, {_d.Q("DeletedAt")} = {_d.UtcNowExpression}
+                WHERE {_d.Q("Id")} = @Id
                 """;
                 return (sql, new { Id = id });
             }
-            else
-            {
-                // Жесткое удаление
-                var sql = $"DELETE FROM [{_defaultSchema}].[{tableName}] WHERE [Id] = @Id";
-                return (sql, new { Id = id });
-            }
+            return ($"DELETE FROM {_d.T(tableName)} WHERE {_d.Q("Id")} = @Id", new { Id = id });
         }
 
-        public string BuildCreateIndex(MetaIndex index, string tableName)
-        {
-            var unique = index.Type == IndexType.Unique ? "UNIQUE " : "";
-            var clustered = index.Type == IndexType.Clustered ? "CLUSTERED " : "";
-
-            var columns = string.Join(", ", index.FieldNames.Select(f =>
-                $"[{f}] {(index.SortOrders.ContainsKey(f) && !index.SortOrders[f] ? "DESC" : "ASC")}"
-            ));
-
-            var filter = string.IsNullOrEmpty(index.FilterCondition)
-                ? ""
-                : $" WHERE {index.FilterCondition}";
-
-            return $"""
-            CREATE {unique}{clustered}INDEX [{index.Name}] 
-            ON [{_defaultSchema}].[{tableName}] ({columns})
-            {filter};
-            """;
-        }
-
-        public string BuildDropIndex(string indexName, string tableName)
-        {
-            return $"DROP INDEX [{indexName}] ON [{_defaultSchema}].[{tableName}];";
-        }
+        // ── Helpers ───────────────────────────────────────────────────────────
 
         private string BuildColumnDefinition(MetaField field)
         {
-            var sqlType = GetSqlType(field);
+            var sqlType = _d.GetColumnType(field);
             var nullable = field.IsNullable ? "NULL" : "NOT NULL";
-            var defaultValue = string.IsNullOrEmpty(field.DefaultValue)
-                ? ""
-                : $" DEFAULT {field.DefaultValue}";
-
-            return $"[{field.ColumnName}] {sqlType} {nullable}{defaultValue}";
-        }
-
-        private string GetSqlType(MetaField field)
-        {
-            return field.Type switch
-            {
-                FieldType.String => field.MaxLength.HasValue
-                    ? $"NVARCHAR({field.MaxLength})"
-                    : "NVARCHAR(MAX)",
-                FieldType.Int => "INT",
-                FieldType.Long => "BIGINT",
-                FieldType.Decimal => $"DECIMAL({field.Precision ?? 18}, {field.Scale ?? 2})",
-                FieldType.Bool => "BIT",
-                FieldType.DateTime => "DATETIME2",
-                FieldType.Date => "DATE",
-                FieldType.Time => "TIME",
-                FieldType.Guid => "UNIQUEIDENTIFIER",
-                FieldType.Json => "NVARCHAR(MAX)",
-                FieldType.Money => "DECIMAL(19,4)",
-                FieldType.Reference => "UNIQUEIDENTIFIER",
-                _ => "NVARCHAR(MAX)"
-            };
+            var def = string.IsNullOrEmpty(field.DefaultValue) ? "" : $" DEFAULT {field.DefaultValue}";
+            return $"{_d.Q(field.ColumnName)} {sqlType} {nullable}{def}";
         }
     }
 }

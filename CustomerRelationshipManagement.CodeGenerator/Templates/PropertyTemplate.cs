@@ -29,7 +29,7 @@ public class PropertyTemplate
         }
 
         // DynamicField атрибут
-        sb.AppendLine($"        [DynamicField(\"{field.Name}\", ColumnName = \"{field.ColumnName}\", Type = FieldType.{field.Type})]");
+        sb.AppendLine($"        [DynamicField(\"{field.Name}\", ColumnName = \"{field.ColumnName}\", FieldTypeId = {(int)field.Type})]");
 
         // Свойство
         var csharpType = GetCSharpType(field.Type);

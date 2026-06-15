@@ -24,6 +24,7 @@ public class DataControllerTests
             _dataRepoMock.Object,
             _metaRepoMock.Object,
             _dbConnectionMock.Object,
+            new CustomerRelationshipManagement.MetaORM.Dialects.SqlServerDialect(),
             NullLogger<DataController>.Instance);
     }
 
