@@ -1,40 +1,36 @@
-﻿using CustomerRelationshipManagement.Core.Entities;
+using CustomerRelationshipManagement.Core.Entities;
+using CustomerRelationshipManagement.Core.Interfaces;
 using System.Data;
 using Dapper;
 
 namespace CustomerRelationshipManagement.MetaORM.Migrators
 {
-    /// <summary>
-    /// Отслеживает историю миграций
-    /// </summary>
     public class MigrationHistoryTracker
     {
         private readonly IDbConnection _connection;
+        private readonly IDbDialect _d;
         private const string HISTORY_TABLE = "__SchemaMigrations";
 
-        public MigrationHistoryTracker(IDbConnection connection)
+        public MigrationHistoryTracker(IDbConnection connection, IDbDialect dialect)
         {
             _connection = connection;
+            _d = dialect;
             EnsureHistoryTableExists().GetAwaiter().GetResult();
         }
 
         private async Task EnsureHistoryTableExists()
         {
-            var sql = $"""
-            IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='{HISTORY_TABLE}' and xtype='U')
-            BEGIN
-                CREATE TABLE [dbo].[{HISTORY_TABLE}] (
-                    [Id] INT IDENTITY(1,1) PRIMARY KEY,
-                    [EntityName] NVARCHAR(200) NOT NULL,
-                    [EntityId] UNIQUEIDENTIFIER NOT NULL,
-                    [Version] INT NOT NULL,
-                    [MigrationType] NVARCHAR(50) NOT NULL,
-                    [Script] NVARCHAR(MAX) NULL,
-                    [AppliedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
-                    [AppliedBy] NVARCHAR(200) NULL
-                )
-            END
-            """;
+            var sql = _d.BuildCreateTableIfNotExists(HISTORY_TABLE, new[]
+            {
+                $"{_d.Q("Id")} {_d.SerialPrimaryKey}",
+                $"{_d.Q("EntityName")} {_d.GetStringType(200)} NOT NULL",
+                $"{_d.Q("EntityId")} {_d.GuidType} NOT NULL",
+                $"{_d.Q("Version")} {_d.IntType} NOT NULL",
+                $"{_d.Q("MigrationType")} {_d.GetStringType(50)} NOT NULL",
+                $"{_d.Q("Script")} {_d.TextType} NULL",
+                $"{_d.Q("AppliedAt")} {_d.DateTimeType} NOT NULL DEFAULT {_d.UtcNowExpression}",
+                $"{_d.Q("AppliedBy")} {_d.GetStringType(200)} NULL",
+            });
 
             await _connection.ExecuteAsync(sql);
         }
@@ -42,9 +38,9 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
         public async Task RecordMigrationAsync(MetaEntity entity, string migrationType, IDbTransaction transaction = null)
         {
             var sql = $"""
-            INSERT INTO [dbo].[{HISTORY_TABLE}] 
-            (EntityName, EntityId, Version, MigrationType, AppliedAt)
-            VALUES (@EntityName, @EntityId, @Version, @MigrationType, GETUTCDATE())
+            INSERT INTO {_d.T(HISTORY_TABLE)}
+            ({_d.Q("EntityName")}, {_d.Q("EntityId")}, {_d.Q("Version")}, {_d.Q("MigrationType")}, {_d.Q("AppliedAt")})
+            VALUES (@EntityName, @EntityId, @Version, @MigrationType, {_d.UtcNowExpression})
             """;
 
             await _connection.ExecuteAsync(sql, new
@@ -58,14 +54,13 @@ namespace CustomerRelationshipManagement.MetaORM.Migrators
 
         public async Task<IEnumerable<dynamic>> GetHistoryAsync(string entityName = null)
         {
-            var sql = $"SELECT * FROM [dbo].[{HISTORY_TABLE}]";
+            var sql = $"SELECT * FROM {_d.T(HISTORY_TABLE)}";
             if (!string.IsNullOrEmpty(entityName))
             {
-                sql += " WHERE EntityName = @EntityName ORDER BY AppliedAt DESC";
+                sql += $" WHERE {_d.Q("EntityName")} = @EntityName ORDER BY {_d.Q("AppliedAt")} DESC";
                 return await _connection.QueryAsync(sql, new { EntityName = entityName });
             }
-
-            return await _connection.QueryAsync(sql + " ORDER BY AppliedAt DESC");
+            return await _connection.QueryAsync(sql + $" ORDER BY {_d.Q("AppliedAt")} DESC");
         }
     }
 }

@@ -1,6 +1,7 @@
 using CustomerRelationshipManagement.Core.Entities;
 using CustomerRelationshipManagement.Core.Enums;
 using CustomerRelationshipManagement.MetaORM.Builders;
+using CustomerRelationshipManagement.MetaORM.Dialects;
 using CustomerRelationshipManagement.Tests.Helpers;
 using FluentAssertions;
 
@@ -8,7 +9,7 @@ namespace CustomerRelationshipManagement.Tests.Unit.MetaORM;
 
 public class AlterTableBuilderTests
 {
-    private readonly AlterTableBuilder _builder = new("dbo");
+    private readonly AlterTableBuilder _builder = new(new SqlServerDialect("dbo"));
 
     [Fact]
     public void BuildAddColumn_String_ProducesCorrectSql()
@@ -41,8 +42,8 @@ public class AlterTableBuilderTests
     [Fact]
     public void BuildDropColumn_ProducesDropStatement()
     {
-        var sql = _builder.BuildDropColumn("products", "old_column");
-        sql.Should().Be("ALTER TABLE [dbo].[products] DROP COLUMN [old_column];");
+        var sql = _builder.BuildDropColumnIfExists("products", "old_column");
+        sql.Should().Contain("ALTER TABLE [dbo].[products] DROP COLUMN [old_column]");
     }
 
     [Fact]
@@ -109,9 +110,10 @@ public class AlterTableBuilderTests
             TestEntityFactory.CreateIntField("A", "a"),
             TestEntityFactory.CreateIntField("B", "b"),
         };
-        var sql = _builder.BuildAddColumns("products", fields);
-        sql.Should().Contain("[a]").And.Contain("[b]");
+        var sqls = fields.Select(f => _builder.BuildAddColumn("products", f)).ToList();
+        var combined = string.Join("\n", sqls);
+        combined.Should().Contain("[a]").And.Contain("[b]");
         // Two separate ALTER TABLE statements
-        sql.Split("ALTER TABLE").Length.Should().Be(3); // includes empty before first match
+        combined.Split("ALTER TABLE").Length.Should().Be(3); // includes empty before first match
     }
 }

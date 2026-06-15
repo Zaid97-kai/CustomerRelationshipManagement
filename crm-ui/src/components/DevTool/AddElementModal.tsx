@@ -59,7 +59,7 @@ export default function AddElementModal({ entity, onClose, onSaved }: Props) {
     if (type !== 'Reference') return;
     if (allEntities.length > 0) return;
     setLoadingEntities(true);
-    metaApi.getAll(false)
+    metaApi.getAll(true)
       .then(ents => {
         setAllEntities(ents.filter(e => e.name !== entity.name));
         if (ents.length > 0 && !refEntity) setRefEntity(ents[0].name);

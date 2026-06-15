@@ -1,0 +1,33 @@
+{
+  "id": "9cc6116c-4e90-49a2-9a9c-83c41add5154",
+  "name": "Main Form",
+  "entityName": "Account",
+  "title": "Account \u2014 Main Form",
+  "version": 1,
+  "createdAt": "2026-06-14T19:34:37.9531559Z",
+  "updatedAt": "2026-06-14T19:34:37.9531561Z",
+  "sections": [
+    {
+      "id": "34018939-8dba-46da-a464-f2d963401fb6",
+      "title": "Section 1",
+      "collapsible": false,
+      "columns": 2,
+      "items": [
+        {
+          "id": "55213db3-c45c-499f-a9c6-f01babe95681",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "4724679e-d5f0-4e33-965d-e1c609f0f82c",
+          "fieldName": "Name",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "Name",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        }
+      ]
+    }
+  ]
+}

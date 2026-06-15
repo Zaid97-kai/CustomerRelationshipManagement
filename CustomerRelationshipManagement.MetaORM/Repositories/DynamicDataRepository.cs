@@ -17,11 +17,11 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         public DynamicDataRepository(
             IDbConnection connection,
             IEntityMetadataRepository metadataRepo,
-            string defaultSchema = "dbo")
+            SqlQueryBuilder queryBuilder)
         {
             _connection = connection;
             _metadataRepo = metadataRepo;
-            _queryBuilder = new SqlQueryBuilder(defaultSchema);
+            _queryBuilder = queryBuilder;
         }
 
         public async Task<object> GetByIdAsync(string entityName, Guid id)
@@ -90,24 +90,60 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         /// Translates a payload keyed by field names (e.g. "FirstName") to a payload keyed by
         /// the actual database column names (e.g. "first_name"). Keys that already match a column
         /// name, or that have no matching field, are passed through unchanged.
+        /// String values for Guid/Reference fields are parsed to System.Guid so that PostgreSQL
+        /// receives the correct uuid type rather than text.
         /// </summary>
         private static Dictionary<string, object> MapToColumnNames(
             IEnumerable<Core.Entities.MetaField> fields,
             Dictionary<string, object> data)
         {
-            // Build a lookup: fieldName (case-insensitive) → columnName
-            var nameToColumn = fields.ToDictionary(
+            var fieldList = fields.ToList();
+
+            // Build lookup: fieldName or columnName (case-insensitive) → (columnName, fieldType)
+            var nameToMeta = fieldList.ToDictionary(
                 f => f.Name,
+                f => (f.ColumnName, f.Type),
+                StringComparer.OrdinalIgnoreCase);
+
+            var columnToMeta = fieldList.ToDictionary(
                 f => f.ColumnName,
+                f => (f.ColumnName, f.Type),
                 StringComparer.OrdinalIgnoreCase);
 
             var result = new Dictionary<string, object>(data.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in data)
             {
-                var columnName = nameToColumn.TryGetValue(key, out var col) ? col : key;
-                result[columnName] = value;
+                string columnName;
+                Core.Enums.FieldType? fieldType = null;
+
+                if (nameToMeta.TryGetValue(key, out var meta))
+                {
+                    columnName = meta.ColumnName;
+                    fieldType = meta.Type;
+                }
+                else if (columnToMeta.TryGetValue(key, out var colMeta))
+                {
+                    columnName = colMeta.ColumnName;
+                    fieldType = colMeta.Type;
+                }
+                else
+                {
+                    columnName = key;
+                }
+
+                result[columnName] = CoerceValue(value, fieldType);
             }
             return result;
+        }
+
+        private static object CoerceValue(object value, Core.Enums.FieldType? fieldType)
+        {
+            if (value is string str && (fieldType == Core.Enums.FieldType.Guid || fieldType == Core.Enums.FieldType.Reference))
+            {
+                if (Guid.TryParse(str, out var guid))
+                    return guid;
+            }
+            return value;
         }
 
         public async Task<int> DeleteAsync(string entityName, Guid id, bool softDelete = true)
@@ -140,29 +176,14 @@ namespace CustomerRelationshipManagement.MetaORM.Repositories
         public async Task<int> CountAsync(string entityName, Dictionary<string, object> filters = null!)
         {
             var entity = await _metadataRepo.GetByNameAsync(entityName);
+            var (sql, parameters) = _queryBuilder.BuildSelect(
+                entity.TableName,
+                columns: new List<string>(),   // triggers COUNT(*) via the overload below
+                filters: filters,
+                enableSoftDelete: entity.EnableSoftDelete);
 
-            var schema = _queryBuilder.GetSchema();
-            var conditions = new List<string>();
-            var parameters = new Dictionary<string, object>();
-
-            if (filters != null && filters.Any())
-            {
-                foreach (var filter in filters)
-                {
-                    var paramName = $"@p{parameters.Count}";
-                    conditions.Add($"[{filter.Key}] = {paramName}");
-                    parameters[paramName] = filter.Value;
-                }
-            }
-
-            if (entity.EnableSoftDelete)
-            {
-                conditions.Add("[IsDeleted] = 0");
-            }
-
-            var whereClause = conditions.Any() ? "WHERE " + string.Join(" AND ", conditions) : "";
-            var sql = $"SELECT COUNT(1) FROM [{schema}].[{entity.TableName}] {whereClause}";
-
+            // Replace SELECT * with COUNT(1) — splice from the first FROM keyword
+            sql = "SELECT COUNT(1)" + sql[sql.IndexOf(" FROM ")..];
             return await _connection.ExecuteScalarAsync<int>(sql, parameters);
         }
 

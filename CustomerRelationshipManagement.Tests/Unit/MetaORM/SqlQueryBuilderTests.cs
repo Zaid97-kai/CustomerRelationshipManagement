@@ -1,4 +1,5 @@
 using CustomerRelationshipManagement.MetaORM.Builders;
+using CustomerRelationshipManagement.MetaORM.Dialects;
 using CustomerRelationshipManagement.Tests.Helpers;
 using FluentAssertions;
 
@@ -6,7 +7,7 @@ namespace CustomerRelationshipManagement.Tests.Unit.MetaORM;
 
 public class SqlQueryBuilderTests
 {
-    private readonly SqlQueryBuilder _builder = new("dbo");
+    private readonly SqlQueryBuilder _builder = new(new SqlServerDialect("dbo"));
 
     // -----------------------------------------------------------------------
     // BuildCreateTable

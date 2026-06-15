@@ -18,17 +18,20 @@ namespace CustomerRelationshipManagement.Api.Controllers
         private readonly IDynamicRepository _dataRepo;
         private readonly IEntityMetadataRepository _metaRepo;
         private readonly IDbConnection _connection;
+        private readonly IDbDialect _d;
         private readonly ILogger<DataController> _logger;
 
         public DataController(
             IDynamicRepository dataRepo,
             IEntityMetadataRepository metaRepo,
             IDbConnection connection,
+            IDbDialect dialect,
             ILogger<DataController> logger)
         {
             _dataRepo = dataRepo;
             _metaRepo = metaRepo;
             _connection = connection;
+            _d = dialect;
             _logger = logger;
         }
 
@@ -49,11 +52,12 @@ namespace CustomerRelationshipManagement.Api.Controllers
                 var stringFields = entity.Fields.Where(f => f.Type == FieldType.String).ToList();
                 if (stringFields.Any())
                 {
-                    var schema = "dbo";
-                    var conditions = stringFields.Select(f => $"[{f.ColumnName}] LIKE @search").ToList();
-                    var softDeleteClause = entity.EnableSoftDelete ? " AND [IsDeleted] = 0" : "";
-                    var countSql = $"SELECT COUNT(1) FROM [{schema}].[{entity.TableName}] WHERE ({string.Join(" OR ", conditions)}){softDeleteClause}";
-                    var dataSql = $"SELECT * FROM [{schema}].[{entity.TableName}] WHERE ({string.Join(" OR ", conditions)}){softDeleteClause} ORDER BY (SELECT NULL) OFFSET {(page - 1) * pageSize} ROWS FETCH NEXT {pageSize} ROWS ONLY";
+                    var conditions = stringFields.Select(f => $"{_d.Q(f.ColumnName)} LIKE @search").ToList();
+                    var softDeleteClause = entity.EnableSoftDelete ? $" AND {_d.Q("IsDeleted")} = {_d.BoolLiteral(false)}" : "";
+                    var whereClause = $" WHERE ({string.Join(" OR ", conditions)}){softDeleteClause}";
+                    var countSql = $"SELECT COUNT(1) FROM {_d.T(entity.TableName)}{whereClause}";
+                    var dataSql = $"SELECT * FROM {_d.T(entity.TableName)}{whereClause}"
+                                  + _d.BuildPaginationSuffix(pageSize, (page - 1) * pageSize, null);
 
                     var param = new { search = $"%{search}%" };
                     var totalCount = await _connection.ExecuteScalarAsync<int>(countSql, param);

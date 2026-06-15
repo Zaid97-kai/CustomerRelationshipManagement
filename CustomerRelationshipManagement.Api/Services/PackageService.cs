@@ -12,6 +12,7 @@ namespace CustomerRelationshipManagement.Api.Services
     public class PackageService : IPackageService
     {
         private readonly IDbConnection _db;
+        private readonly IDbDialect _d;
         private readonly string _packagesDir;
         private readonly ILogger<PackageService> _logger;
         private readonly IEntityMetadataRepository _metaRepo;
@@ -40,6 +41,7 @@ namespace CustomerRelationshipManagement.Api.Services
 
         public PackageService(
             IDbConnection db,
+            IDbDialect dialect,
             IConfiguration configuration,
             IWebHostEnvironment env,
             ILogger<PackageService> logger,
@@ -49,6 +51,7 @@ namespace CustomerRelationshipManagement.Api.Services
             IWorkspaceService workspace)
         {
             _db = db;
+            _d = dialect;
             _logger = logger;
             _metaRepo = metaRepo;
             _migrator = migrator;
@@ -71,30 +74,28 @@ namespace CustomerRelationshipManagement.Api.Services
 
         public async Task EnsureTablesAsync()
         {
-            await _db.ExecuteAsync($@"
-                IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='{PKG_TABLE}' AND xtype='U')
-                CREATE TABLE [dbo].[{PKG_TABLE}] (
-                    [Id]          UNIQUEIDENTIFIER  NOT NULL PRIMARY KEY DEFAULT NEWID(),
-                    [Name]        NVARCHAR(200)     NOT NULL,
-                    [Description] NVARCHAR(MAX)     NULL,
-                    [Version]     NVARCHAR(50)      NOT NULL DEFAULT '1.0.0',
-                    [Author]      NVARCHAR(200)     NULL,
-                    [Status]      NVARCHAR(20)      NOT NULL DEFAULT 'active',
-                    [FilePath]    NVARCHAR(500)     NULL,
-                    [CreatedAt]   DATETIME2         NOT NULL DEFAULT GETUTCDATE(),
-                    [UpdatedAt]   DATETIME2         NOT NULL DEFAULT GETUTCDATE()
-                );");
+            await _db.ExecuteAsync(_d.BuildCreateTableIfNotExists(PKG_TABLE, new[]
+            {
+                $"{_d.Q("Id")}          {_d.GuidType}              NOT NULL PRIMARY KEY DEFAULT {_d.NewGuidExpression}",
+                $"{_d.Q("Name")}        {_d.GetStringType(200)}    NOT NULL",
+                $"{_d.Q("Description")} {_d.TextType}              NULL",
+                $"{_d.Q("Version")}     {_d.GetStringType(50)}     NOT NULL DEFAULT '1.0.0'",
+                $"{_d.Q("Author")}      {_d.GetStringType(200)}    NULL",
+                $"{_d.Q("Status")}      {_d.GetStringType(20)}     NOT NULL DEFAULT 'active'",
+                $"{_d.Q("FilePath")}    {_d.GetStringType(500)}    NULL",
+                $"{_d.Q("CreatedAt")}   {_d.DateTimeType}          NOT NULL DEFAULT {_d.UtcNowExpression}",
+                $"{_d.Q("UpdatedAt")}   {_d.DateTimeType}          NOT NULL DEFAULT {_d.UtcNowExpression}",
+            }));
 
-            await _db.ExecuteAsync($@"
-                IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='{EL_TABLE}' AND xtype='U')
-                CREATE TABLE [dbo].[{EL_TABLE}] (
-                    [PackageId]   UNIQUEIDENTIFIER  NOT NULL,
-                    [ElementId]   NVARCHAR(200)     NOT NULL,
-                    [ElementType] NVARCHAR(50)      NOT NULL,
-                    [ElementName] NVARCHAR(200)     NOT NULL,
-                    [AddedAt]     DATETIME2         NOT NULL DEFAULT GETUTCDATE(),
-                    PRIMARY KEY ([PackageId], [ElementId])
-                );");
+            await _db.ExecuteAsync(_d.BuildCreateTableIfNotExists(EL_TABLE, new[]
+            {
+                $"{_d.Q("PackageId")}   {_d.GuidType}              NOT NULL",
+                $"{_d.Q("ElementId")}   {_d.GetStringType(200)}    NOT NULL",
+                $"{_d.Q("ElementType")} {_d.GetStringType(50)}     NOT NULL",
+                $"{_d.Q("ElementName")} {_d.GetStringType(200)}    NOT NULL",
+                $"{_d.Q("AddedAt")}     {_d.DateTimeType}          NOT NULL DEFAULT {_d.UtcNowExpression}",
+                $"PRIMARY KEY ({_d.Q("PackageId")}, {_d.Q("ElementId")})",
+            }));
         }
 
         // ── List ──────────────────────────────────────────────────────────────
@@ -106,26 +107,26 @@ namespace CustomerRelationshipManagement.Api.Services
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                where.Add("Name LIKE @search");
+                where.Add($"{_d.Q("Name")} LIKE @search");
                 p.Add("search", $"%{search}%");
             }
             if (!string.IsNullOrWhiteSpace(status))
             {
-                where.Add("Status = @status");
+                where.Add($"{_d.Q("Status")} = @status");
                 p.Add("status", status);
             }
 
-            var sql = $"SELECT * FROM [dbo].[{PKG_TABLE}]"
+            var sql = $"SELECT * FROM {_d.T(PKG_TABLE)}"
                       + (where.Count > 0 ? " WHERE " + string.Join(" AND ", where) : "")
-                      + " ORDER BY UpdatedAt DESC";
+                      + $" ORDER BY {_d.Q("UpdatedAt")} DESC";
 
             var rows = await _db.QueryAsync(sql, p);
             var packages = rows.Select(MapRow).ToList();
 
             if (packages.Count > 0)
             {
-                var ids = packages.Select(p2 => (object)Guid.Parse(p2.Id)).ToList();
-                var elSql = $"SELECT * FROM [dbo].[{EL_TABLE}] WHERE PackageId IN @ids ORDER BY AddedAt";
+                var ids = packages.Select(p2 => Guid.Parse(p2.Id)).ToArray();
+                var elSql = $"SELECT * FROM {_d.T(EL_TABLE)} WHERE {_d.BuildInClause(_d.Q("PackageId"), "ids")} ORDER BY {_d.Q("AddedAt")}";
                 var elementsByPackage = (await _db.QueryAsync(elSql, new { ids }))
                     .GroupBy(r => ((Guid)r.PackageId).ToString())
                     .ToDictionary(g => g.Key, g => g.Select(r => MapElement((object)r)).ToList());
@@ -142,14 +143,14 @@ namespace CustomerRelationshipManagement.Api.Services
         public async Task<PackageDto?> GetAsync(string id)
         {
             var row = await _db.QueryFirstOrDefaultAsync(
-                $"SELECT * FROM [dbo].[{PKG_TABLE}] WHERE Id = @id",
+                $"SELECT * FROM {_d.T(PKG_TABLE)} WHERE {_d.Q("Id")} = @id",
                 new { id = Guid.Parse(id) });
 
             if (row == null) return null;
             var pkg = MapRow(row);
 
             var elements = await _db.QueryAsync(
-                $"SELECT * FROM [dbo].[{EL_TABLE}] WHERE PackageId = @packageId ORDER BY AddedAt",
+                $"SELECT * FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @packageId ORDER BY {_d.Q("AddedAt")}",
                 new { packageId = Guid.Parse(id) });
             pkg.Elements = elements.Select(MapElement).ToList();
 
@@ -183,7 +184,7 @@ namespace CustomerRelationshipManagement.Api.Services
             WriteManifest(folderPath, manifest);
 
             await _db.ExecuteAsync(
-                $"INSERT INTO [dbo].[{PKG_TABLE}] (Id, Name, Description, Version, Author, Status, FilePath, CreatedAt, UpdatedAt) " +
+                $"INSERT INTO {_d.T(PKG_TABLE)} ({_d.Q("Id")}, {_d.Q("Name")}, {_d.Q("Description")}, {_d.Q("Version")}, {_d.Q("Author")}, {_d.Q("Status")}, {_d.Q("FilePath")}, {_d.Q("CreatedAt")}, {_d.Q("UpdatedAt")}) " +
                 "VALUES (@id, @name, @description, @version, @author, 'active', @filePath, @now, @now)",
                 new { id, name = request.Name, description = request.Description, version = "1.0.0", author = request.Author ?? "Developer", filePath = folderPath, now });
 
@@ -201,13 +202,13 @@ namespace CustomerRelationshipManagement.Api.Services
             p.Add("id", Guid.Parse(id));
             p.Add("now", DateTime.UtcNow);
 
-            if (request.Name != null) { sets.Add("Name = @name"); p.Add("name", request.Name); }
-            if (request.Description != null) { sets.Add("Description = @description"); p.Add("description", request.Description); }
-            if (request.Version != null) { sets.Add("Version = @version"); p.Add("version", request.Version); }
-            sets.Add("UpdatedAt = @now");
+            if (request.Name != null) { sets.Add($"{_d.Q("Name")} = @name"); p.Add("name", request.Name); }
+            if (request.Description != null) { sets.Add($"{_d.Q("Description")} = @description"); p.Add("description", request.Description); }
+            if (request.Version != null) { sets.Add($"{_d.Q("Version")} = @version"); p.Add("version", request.Version); }
+            sets.Add($"{_d.Q("UpdatedAt")} = @now");
 
             await _db.ExecuteAsync(
-                $"UPDATE [dbo].[{PKG_TABLE}] SET {string.Join(", ", sets)} WHERE Id = @id", p);
+                $"UPDATE {_d.T(PKG_TABLE)} SET {string.Join(", ", sets)} WHERE {_d.Q("Id")} = @id", p);
 
             if (pkg.FilePath != null && Directory.Exists(pkg.FilePath))
             {
@@ -232,8 +233,8 @@ namespace CustomerRelationshipManagement.Api.Services
             var pkg = await GetAsync(id);
             if (pkg == null) return false;
 
-            await _db.ExecuteAsync($"DELETE FROM [dbo].[{EL_TABLE}] WHERE PackageId = @id", new { id = Guid.Parse(id) });
-            await _db.ExecuteAsync($"DELETE FROM [dbo].[{PKG_TABLE}] WHERE Id = @id", new { id = Guid.Parse(id) });
+            await _db.ExecuteAsync($"DELETE FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @id", new { id = Guid.Parse(id) });
+            await _db.ExecuteAsync($"DELETE FROM {_d.T(PKG_TABLE)} WHERE {_d.Q("Id")} = @id", new { id = Guid.Parse(id) });
 
             if (pkg.FilePath != null && Directory.Exists(pkg.FilePath))
                 Directory.Delete(pkg.FilePath, recursive: true);
@@ -246,7 +247,7 @@ namespace CustomerRelationshipManagement.Api.Services
         public async Task<PackageDto> SetStatusAsync(string id, string status)
         {
             await _db.ExecuteAsync(
-                $"UPDATE [dbo].[{PKG_TABLE}] SET Status = @status, UpdatedAt = @now WHERE Id = @id",
+                $"UPDATE {_d.T(PKG_TABLE)} SET {_d.Q("Status")} = @status, {_d.Q("UpdatedAt")} = @now WHERE {_d.Q("Id")} = @id",
                 new { id = Guid.Parse(id), status, now = DateTime.UtcNow });
             return (await GetAsync(id))!;
         }
@@ -257,9 +258,9 @@ namespace CustomerRelationshipManagement.Api.Services
         {
             // Cross-package uniqueness: reject if this element is already owned by another package.
             var claimedBy = await _db.QueryFirstOrDefaultAsync(
-                $"SELECT p.Name FROM [dbo].[{EL_TABLE}] pe " +
-                $"JOIN [dbo].[{PKG_TABLE}] p ON p.Id = pe.PackageId " +
-                "WHERE pe.ElementId = @elId AND pe.PackageId != @pkgId",
+                $"SELECT p.{_d.Q("Name")} FROM {_d.T(EL_TABLE)} pe " +
+                $"JOIN {_d.T(PKG_TABLE)} p ON p.{_d.Q("Id")} = pe.{_d.Q("PackageId")} " +
+                $"WHERE pe.{_d.Q("ElementId")} = @elId AND pe.{_d.Q("PackageId")} != @pkgId",
                 new { elId = request.ElementId, pkgId = Guid.Parse(id) });
 
             if (claimedBy != null)
@@ -267,13 +268,13 @@ namespace CustomerRelationshipManagement.Api.Services
                     $"The object is already included in another package and cannot be added again");
 
             var exists = await _db.ExecuteScalarAsync<int>(
-                $"SELECT COUNT(1) FROM [dbo].[{EL_TABLE}] WHERE PackageId = @pkgId AND ElementId = @elId",
+                $"SELECT COUNT(1) FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @pkgId AND {_d.Q("ElementId")} = @elId",
                 new { pkgId = Guid.Parse(id), elId = request.ElementId });
 
             if (exists == 0)
             {
                 await _db.ExecuteAsync(
-                    $"INSERT INTO [dbo].[{EL_TABLE}] (PackageId, ElementId, ElementType, ElementName, AddedAt) " +
+                    $"INSERT INTO {_d.T(EL_TABLE)} ({_d.Q("PackageId")}, {_d.Q("ElementId")}, {_d.Q("ElementType")}, {_d.Q("ElementName")}, {_d.Q("AddedAt")}) " +
                     "VALUES (@pkgId, @elId, @elType, @elName, @now)",
                     new { pkgId = Guid.Parse(id), elId = request.ElementId, elType = request.ElementType, elName = request.ElementName, now = DateTime.UtcNow });
             }
@@ -284,14 +285,14 @@ namespace CustomerRelationshipManagement.Api.Services
 
         public async Task<IReadOnlyDictionary<string, string>> GetClaimedElementsAsync(string? excludePackageId = null)
         {
-            string sql = $"SELECT pe.ElementId, p.Name AS PackageName " +
-                         $"FROM [dbo].[{EL_TABLE}] pe " +
-                         $"JOIN [dbo].[{PKG_TABLE}] p ON p.Id = pe.PackageId";
+            string sql = $"SELECT pe.{_d.Q("ElementId")}, p.{_d.Q("Name")} AS PackageName " +
+                         $"FROM {_d.T(EL_TABLE)} pe " +
+                         $"JOIN {_d.T(PKG_TABLE)} p ON p.{_d.Q("Id")} = pe.{_d.Q("PackageId")}";
 
             object? param = null;
             if (!string.IsNullOrWhiteSpace(excludePackageId) && Guid.TryParse(excludePackageId, out var excludeGuid))
             {
-                sql += " WHERE pe.PackageId != @excludeId";
+                sql += $" WHERE pe.{_d.Q("PackageId")} != @excludeId";
                 param = new { excludeId = excludeGuid };
             }
 
@@ -304,7 +305,7 @@ namespace CustomerRelationshipManagement.Api.Services
         public async Task<PackageDto> RemoveElementAsync(string id, string elementId)
         {
             await _db.ExecuteAsync(
-                $"DELETE FROM [dbo].[{EL_TABLE}] WHERE PackageId = @pkgId AND ElementId = @elId",
+                $"DELETE FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @pkgId AND {_d.Q("ElementId")} = @elId",
                 new { pkgId = Guid.Parse(id), elId = elementId });
 
             await BumpVersionAndSyncManifest(id);
@@ -428,7 +429,7 @@ namespace CustomerRelationshipManagement.Api.Services
             foreach (var dep in bundle.Manifest.Dependencies)
             {
                 var installed = await _db.ExecuteScalarAsync<int>(
-                    $"SELECT COUNT(1) FROM [dbo].[{PKG_TABLE}] WHERE Name = @name AND Status = 'active'",
+                    $"SELECT COUNT(1) FROM {_d.T(PKG_TABLE)} WHERE {_d.Q("Name")} = @name AND {_d.Q("Status")} = 'active'",
                     new { name = dep }) > 0;
                 result.DependencyWarnings.Add(new DependencyWarning { PackageName = dep, Installed = installed });
             }
@@ -499,16 +500,16 @@ namespace CustomerRelationshipManagement.Api.Services
 
             // Register package in DB
             var existingPkg = await _db.QueryFirstOrDefaultAsync(
-                $"SELECT Id FROM [dbo].[{PKG_TABLE}] WHERE Name = @name", new { name = bundle.Manifest.Name });
+                $"SELECT {_d.Q("Id")} FROM {_d.T(PKG_TABLE)} WHERE {_d.Q("Name")} = @name", new { name = bundle.Manifest.Name });
 
             string pkgId;
             if (existingPkg != null)
             {
                 pkgId = existingPkg.Id.ToString();
                 await _db.ExecuteAsync(
-                    $"UPDATE [dbo].[{PKG_TABLE}] SET Version = @version, Description = @desc, Author = @author, Status = 'active', UpdatedAt = @now WHERE Id = @id",
+                    $"UPDATE {_d.T(PKG_TABLE)} SET {_d.Q("Version")} = @version, {_d.Q("Description")} = @desc, {_d.Q("Author")} = @author, {_d.Q("Status")} = 'active', {_d.Q("UpdatedAt")} = @now WHERE {_d.Q("Id")} = @id",
                     new { id = Guid.Parse(pkgId), version = bundle.Manifest.Version, desc = bundle.Manifest.Description, author = bundle.Manifest.Author, now = DateTime.UtcNow });
-                await _db.ExecuteAsync($"DELETE FROM [dbo].[{EL_TABLE}] WHERE PackageId = @id", new { id = Guid.Parse(pkgId) });
+                await _db.ExecuteAsync($"DELETE FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @id", new { id = Guid.Parse(pkgId) });
             }
             else
             {
@@ -516,7 +517,7 @@ namespace CustomerRelationshipManagement.Api.Services
                 if (!Guid.TryParse(pkgId, out _)) pkgId = Guid.NewGuid().ToString();
 
                 await _db.ExecuteAsync(
-                    $"INSERT INTO [dbo].[{PKG_TABLE}] (Id, Name, Description, Version, Author, Status, FilePath, CreatedAt, UpdatedAt) " +
+                    $"INSERT INTO {_d.T(PKG_TABLE)} ({_d.Q("Id")}, {_d.Q("Name")}, {_d.Q("Description")}, {_d.Q("Version")}, {_d.Q("Author")}, {_d.Q("Status")}, {_d.Q("FilePath")}, {_d.Q("CreatedAt")}, {_d.Q("UpdatedAt")}) " +
                     "VALUES (@id, @name, @desc, @version, @author, 'active', NULL, @now, @now)",
                     new { id = Guid.Parse(pkgId), name = bundle.Manifest.Name, desc = bundle.Manifest.Description, version = bundle.Manifest.Version, author = bundle.Manifest.Author, now = DateTime.UtcNow });
             }
@@ -526,10 +527,14 @@ namespace CustomerRelationshipManagement.Api.Services
                 var elOutcome = outcomes.FirstOrDefault(o => o.ElementType == el.ElementType && o.ElementName == el.ElementName);
                 if (elOutcome?.Outcome == "failed" || elOutcome?.Outcome == "skipped") continue;
 
-                await _db.ExecuteAsync(
-                    $"IF NOT EXISTS (SELECT 1 FROM [dbo].[{EL_TABLE}] WHERE PackageId = @pkgId AND ElementId = @elId) " +
-                    $"INSERT INTO [dbo].[{EL_TABLE}] (PackageId, ElementId, ElementType, ElementName, AddedAt) VALUES (@pkgId, @elId, @elType, @elName, @now)",
-                    new { pkgId = Guid.Parse(pkgId), elId = $"{el.ElementType}:{el.ElementName}", elType = el.ElementType, elName = el.ElementName, now = DateTime.UtcNow });
+                var elId = $"{el.ElementType}:{el.ElementName}";
+                var elExists = await _db.ExecuteScalarAsync<int>(
+                    $"SELECT COUNT(1) FROM {_d.T(EL_TABLE)} WHERE {_d.Q("PackageId")} = @pkgId AND {_d.Q("ElementId")} = @elId",
+                    new { pkgId = Guid.Parse(pkgId), elId });
+                if (elExists == 0)
+                    await _db.ExecuteAsync(
+                        $"INSERT INTO {_d.T(EL_TABLE)} ({_d.Q("PackageId")}, {_d.Q("ElementId")}, {_d.Q("ElementType")}, {_d.Q("ElementName")}, {_d.Q("AddedAt")}) VALUES (@pkgId, @elId, @elType, @elName, @now)",
+                        new { pkgId = Guid.Parse(pkgId), elId, elType = el.ElementType, elName = el.ElementName, now = DateTime.UtcNow });
             }
 
             // Dependency warnings
@@ -537,7 +542,7 @@ namespace CustomerRelationshipManagement.Api.Services
             foreach (var dep in bundle.Manifest.Dependencies)
             {
                 var installed = await _db.ExecuteScalarAsync<int>(
-                    $"SELECT COUNT(1) FROM [dbo].[{PKG_TABLE}] WHERE Name = @name AND Status = 'active'", new { name = dep }) > 0;
+                    $"SELECT COUNT(1) FROM {_d.T(PKG_TABLE)} WHERE {_d.Q("Name")} = @name AND {_d.Q("Status")} = 'active'", new { name = dep }) > 0;
                 depWarnings.Add(new DependencyWarning { PackageName = dep, Installed = installed });
             }
 
@@ -726,7 +731,7 @@ namespace CustomerRelationshipManagement.Api.Services
             {
                 var newVersion = $"{parts[0]}.{parts[1]}.{patch + 1}";
                 await _db.ExecuteAsync(
-                    $"UPDATE [dbo].[{PKG_TABLE}] SET Version = @version, UpdatedAt = @now WHERE Id = @id",
+                    $"UPDATE {_d.T(PKG_TABLE)} SET {_d.Q("Version")} = @version, {_d.Q("UpdatedAt")} = @now WHERE {_d.Q("Id")} = @id",
                     new { id = Guid.Parse(id), version = newVersion, now = DateTime.UtcNow });
                 pkg = await GetAsync(id);
             }

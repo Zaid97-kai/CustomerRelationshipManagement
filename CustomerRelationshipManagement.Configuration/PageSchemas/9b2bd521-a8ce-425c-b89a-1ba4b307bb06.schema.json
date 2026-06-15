@@ -1,0 +1,47 @@
+{
+  "id": "9b2bd521-a8ce-425c-b89a-1ba4b307bb06",
+  "name": "Main Form",
+  "entityName": "Employee",
+  "title": "Employee \u2014 Main Form",
+  "version": 1,
+  "createdAt": "2026-06-14T19:34:26.9971804Z",
+  "updatedAt": "2026-06-14T19:34:26.9971807Z",
+  "sections": [
+    {
+      "id": "1ed3d26c-47b6-4685-8064-1abe335bbf56",
+      "title": "Section 1",
+      "collapsible": false,
+      "columns": 2,
+      "items": [
+        {
+          "id": "eb913e87-6d3e-47ec-93df-5dacf26e3bcc",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "28d662cf-7bc1-4d17-b163-8a429de78a6e",
+          "fieldName": "Name",
+          "fieldType": "String",
+          "displayType": "text",
+          "label": "Name",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        },
+        {
+          "id": "512fcc81-f5c3-4d53-b81e-d5ed7475d1d2",
+          "kind": "field",
+          "colSpan": 1,
+          "fieldId": "ecb64ea1-522a-4d23-9484-472bd4531e8d",
+          "fieldName": "Account",
+          "fieldType": "Reference",
+          "displayType": "lookup",
+          "label": "Account",
+          "placeholder": "",
+          "helpText": "",
+          "required": false,
+          "readOnly": false
+        }
+      ]
+    }
+  ]
+}
